@@ -104,3 +104,21 @@ test("IDMapper bounds the total fallback wait when the upstream stalls", async (
   assert.ok(Date.now() - startedAt < 250);
   assert.ok(calls < 5, `expected the shared deadline to stop the queue before all rows start, got ${calls}`);
 });
+
+test("IDMapper aborts a stalled body and releases the lookup for a subsequent request", { timeout: 1000 }, async () => {
+  clearIdMapperCache();
+  let signal;
+  const stalled = await resolveAniListMappingsIdMapper([303], {
+    timeoutMs: 25,
+    fetchImpl: async (_url, options) => {
+      signal = options.signal;
+      return { ok: true, json: () => new Promise(() => {}) };
+    },
+  });
+  assert.equal(signal.aborted, true);
+  assert.equal(stalled.size, 0);
+  const recovered = await resolveAniListMappingsIdMapper([303], {
+    fetchImpl: async () => Response.json({ anilist_id: 303, imdb_id: ["tt12345678"], type: "TV" }),
+  });
+  assert.equal(recovered.get(303)[0].imdbIds[0], "tt12345678");
+});

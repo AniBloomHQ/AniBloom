@@ -36,3 +36,17 @@ test("build timeouts are classified as retryable catalog failures", () => {
   assert.equal(diagnostic.category, "catalog_timeout");
   assert.equal(diagnostic.retryable, true);
 });
+
+test("provider cancellation still reaches an unread body after headers arrive", async t => {
+  const provider = new AbortController();
+  t.mock.method(globalThis, "fetch", async (_url, { signal }) => new Response(new ReadableStream({
+    start(stream) {
+      signal.addEventListener("abort", () => stream.error(signal.reason), { once: true });
+    },
+  })));
+  await withCatalogDeadline(async () => {
+    const response = await fetchWithCatalogDeadline("https://example.test", { signal: provider.signal });
+    provider.abort(new Error("provider deadline"));
+    await assert.rejects(response.json(), /provider deadline/);
+  });
+});

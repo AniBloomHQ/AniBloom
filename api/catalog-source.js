@@ -1,6 +1,7 @@
 import {
   ANILIST_PAGE_SIZE,
   MAX_SCHEDULE_PAGES,
+  usesSubSchedule,
   NUVIO_PAGE_SIZE,
   buildCatalogMediaVariables,
   catalogDefinitions as getCatalogDefinitions,
@@ -14,6 +15,7 @@ import { filterCatalogMetasBySearch, stripCatalogSearchHints, toMetaFromAniList 
 import { normalizeTitlePreference, projectCatalogMetas } from "../lib/title-preference.js";
 import { projectCatalogPosters } from "../lib/catalog-poster-providers.js";
 import { applyKitsuFallback, resolveAniListKitsuMappings } from "../lib/kitsu-fallback.js";
+import { querySubSchedulePage } from "../lib/catalog-animeschedule.js";
 import { classifyAniListFailure, queryAnime, queryAiringSchedulePage } from "../lib/catalog-anilist.js";
 import { resolveAniListMappings } from "../lib/arm-mapping.js";
 import { resolveAniListMappingsFribb } from "../lib/fribb-mapping.js";
@@ -223,7 +225,7 @@ export function recordRollingCatalogDiagnostics(target, counts = {}) {
 
 export default { fetch: fetchCatalog };
 
-export async function fetchCatalog(request, { titlePreference = "english" } = {}) {
+export async function fetchCatalog(request, { titlePreference = "english", scheduleMode } = {}) {
   // Use Vercel's Web-standard Request interface to avoid the legacy
   // IncomingMessage adapter and its deprecated URL parsing path.
   const url = new URL(request.url);
@@ -287,7 +289,7 @@ export async function fetchCatalog(request, { titlePreference = "english" } = {}
       );
     }
     const cachePolicy = getCatalogRuntimeCachePolicy(id);
-    const cacheKey = catalogResponseCacheKey({ id, seasonInfo, skip, search, genre });
+    const cacheKey = catalogResponseCacheKey({ id, seasonInfo, skip, search, genre, scheduleMode });
     try {
       if (!diagnosticsEnabled) {
         const cached = await getCatalogRuntimeCache(cacheKey);
@@ -296,7 +298,7 @@ export async function fetchCatalog(request, { titlePreference = "english" } = {}
             return send({ metas: project(cached.metas) }, 200, null, false, id);
           }
 
-          await scheduleCatalogRefresh(cacheKey, id, seasonInfo, skip, search, genre, cachePolicy);
+          await scheduleCatalogRefresh(cacheKey, id, seasonInfo, skip, search, genre, cachePolicy, scheduleMode);
           return send(
             { metas: project(cached.metas) },
             200,
@@ -307,7 +309,7 @@ export async function fetchCatalog(request, { titlePreference = "english" } = {}
         }
       }
 
-      const build = () => buildCatalog(id, seasonInfo, skip, search, diagnosticsStages, genre);
+      const build = () => buildCatalog(id, seasonInfo, skip, search, diagnosticsStages, genre, scheduleMode);
       const metas = diagnosticsEnabled
         ? await build()
         : await buildCatalogWithRefreshLock(cacheKey, build, cachePolicy);
@@ -2223,12 +2225,12 @@ export async function buildRollingCatalog(id, date, skip, search, {
   if (diagnostics) diagnostics.rollingReturnedMetas = Array.isArray(result) ? result.length : 0;
   return result;
 }
-export async function buildCatalog(id, info, skip, search, diagnostics = null, genre = "") {
-  const build = () => buildCatalogContents(id, info, skip, search, diagnostics, genre);
+export async function buildCatalog(id, info, skip, search, diagnostics = null, genre = "", scheduleMode) {
+  const build = () => buildCatalogContents(id, info, skip, search, diagnostics, genre, scheduleMode);
   return optimizedCatalogs ? withCatalogDeadline(build) : build();
 }
 
-async function buildCatalogContents(id, info, skip, search, diagnostics = null, genre = "") {
+async function buildCatalogContents(id, info, skip, search, diagnostics = null, genre = "", scheduleMode) {
   const filter = getCatalogFilter(id, info);
   if (filter) {
     const result = await fetchValidatedSeasonCatalogPage({
@@ -2241,7 +2243,8 @@ async function buildCatalogContents(id, info, skip, search, diagnostics = null, 
     return stripCatalogSearchHints(result);
   }
   if (getRollingCatalogRange(id, new Date())) {
-    const result = await buildRollingCatalog(id, new Date(), skip, search, { diagnostics, enableKitsuFallback: true });
+    const result = await buildRollingCatalog(id, new Date(), skip, search, { diagnostics, enableKitsuFallback: true,
+      fetchPage: usesSubSchedule(id, scheduleMode) ? querySubSchedulePage : queryAiringSchedulePage });
     return stripCatalogSearchHints(result);
   }
   return [];
@@ -2366,7 +2369,7 @@ export function getCatalogRuntimeCachePolicy(id) {
   return { freshTtlSeconds: 3600, staleTtlSeconds: 86400 };
 }
 
-async function scheduleCatalogRefresh(cacheKey, id, seasonInfo, skip, search, genre, cachePolicy) {
+async function scheduleCatalogRefresh(cacheKey, id, seasonInfo, skip, search, genre, cachePolicy, scheduleMode) {
   if (catalogRefreshes.has(cacheKey)) return;
 
   const refresh = (async () => {
@@ -2381,7 +2384,7 @@ async function scheduleCatalogRefresh(cacheKey, id, seasonInfo, skip, search, ge
     try {
       const cached = await getCatalogRuntimeCache(cacheKey);
       if (isFreshCatalogCache(cached)) return;
-      const metas = await buildCatalog(id, seasonInfo, skip, search, null, genre);
+      const metas = await buildCatalog(id, seasonInfo, skip, search, null, genre, scheduleMode);
       if (lease) {
         const renewed = await lock.renew(CATALOG_REFRESH_LOCK_LEASE_MS);
         if (lease.isLost() || renewed === false || renewed === null) return;

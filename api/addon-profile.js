@@ -3,7 +3,7 @@ import { fetchCatalog } from "./catalog-source.js";
 import catalogPreview from "./catalog-preview.js";
 import { BASE_URL } from "./config.js";
 import { buildManifest } from "./resolver-manifest.js";
-import { catalogDefinitions, getSeasonInfo, parseCatalogExtraPath } from "../lib/catalog-config.js";
+import { catalogDefinitions, getSeasonInfo, parseCatalogExtraPath, usesSubSchedule } from "../lib/catalog-config.js";
 import { getCatalogClientIdentifier } from "../lib/catalog-request-guard.js";
 import { normalizeTitlePreference, TITLE_PREFERENCES } from "../lib/title-preference.js";
 import {
@@ -85,6 +85,11 @@ function readSettings(form, defaults) {
   const selectedIds = form.getAll("catalog");
   const catalogIds = [...new Set(selectedIds)].filter(id => defaults.catalogIds.includes(id));
   const settings = { titleStyle: normalizeTitlePreference(preferredStyle), catalogIds };
+  if (form.has("scheduleMode")) {
+    const mode = form.get("scheduleMode");
+    if (!["broadcast", "sub"].includes(mode)) return { settings, errorStep: 2, errorMessage: "Choose an episode schedule." };
+    settings.scheduleMode = mode;
+  }
   if (!TITLE_PREFERENCES.includes(preferredStyle)) return { settings, errorStep: 1 };
   if (!catalogIds.length || catalogIds.length !== selectedIds.length) return { settings, errorStep: 2 };
   return { settings, errorStep: null };
@@ -100,7 +105,7 @@ function profileCatalog(request, route, profile, origin, serveCatalog) {
     if (typeof value === "string") catalogUrl.searchParams.set(key, value);
   }
   return serveCatalog(new Request(catalogUrl, { headers: request.headers, signal: request.signal }),
-    { titlePreference: normalizeTitlePreference(profile.titleStyle) }).then(response => {
+    { titlePreference: normalizeTitlePreference(profile.titleStyle), ...(usesSubSchedule(route.catalogId, profile.scheduleMode) && { scheduleMode: "sub" }) }).then(response => {
     const headers = new Headers(response.headers);
     for (const [key, value] of Object.entries(PRIVATE_HEADERS)) headers.set(key, value);
     return new Response(response.body, { status: response.status, headers });
@@ -145,19 +150,23 @@ export function createAddonProfileHandler({
     try {
       if (previewRequest) {
         let savedStyle = defaults.titleStyle;
+        let savedSchedule = "broadcast";
         if (mode === "configure") {
           if (!store) throw new Error("Profile storage unavailable");
           const profile = await store.get(id);
           if (!profile || !isSignedIn(request, id, profile.sessionKey)) return previewError("Sign in to preview catalogs.", 401);
           savedStyle = normalizeTitlePreference(profile.titleStyle);
+          savedSchedule = profile.scheduleMode ?? "broadcast";
         }
         const definition = definitions.find(catalog => catalog.id === url.searchParams.get("preview"));
         if (!definition) return previewError("Unknown catalog", 404);
         const titlePreference = url.searchParams.get("titleStyle") ?? savedStyle;
         if (!TITLE_PREFERENCES.includes(titlePreference)) return previewError("Unknown title style", 400);
+        const scheduleMode = url.searchParams.get("scheduleMode") ?? savedSchedule;
+        if (!["broadcast", "sub"].includes(scheduleMode)) return previewError("Unknown episode schedule", 400);
         const target = new URL("/api/catalog-preview", origin);
         target.search = new URLSearchParams({ id: definition.id, type: definition.type });
-        const response = await servePreview(new Request(target, { headers: request.headers, signal: request.signal }), { titlePreference });
+        const response = await servePreview(new Request(target, { headers: request.headers, signal: request.signal }), { titlePreference, ...(usesSubSchedule(definition.id, scheduleMode) && { scheduleMode }) });
         const headers = new Headers(PRIVATE_HEADERS);
         headers.set("Content-Type", "application/json; charset=utf-8");
         const retryAfter = response.headers.get("Retry-After");
@@ -221,7 +230,7 @@ export function createAddonProfileHandler({
       const profile = await store.get(id);
       if (!profile) return addonRequest ? json({ error: "Profile not found" }, 404)
         : page("unavailable", { status: 404, message: "This profile could not be found." });
-      const settings = { catalogIds: profile.catalogIds, titleStyle: normalizeTitlePreference(profile.titleStyle) };
+      const settings = { catalogIds: profile.catalogIds, titleStyle: normalizeTitlePreference(profile.titleStyle), scheduleMode: profile.scheduleMode };
       if (mode === "manifest") return json(buildManifest(now, { ...settings, origin }));
       if (mode === "catalog") return await profileCatalog(request, route, profile, origin, serveCatalog);
       if (!isSignedIn(request, id, profile.sessionKey)) return page("login");

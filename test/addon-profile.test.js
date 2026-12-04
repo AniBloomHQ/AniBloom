@@ -356,3 +356,31 @@ test("profile Vercel rewrites send sign-in, UUID and catalog routes to the profi
   assert.equal((await unavailable(request("/bad-id/manifest.json"))).status, 404);
   assert.equal((await unavailable(request("/669e4b5c-597d-4115-a8df-81f299a7f555/manifest.json"))).status, 503);
 });
+
+test("profile schedule defaults to broadcast and can be edited on the installed URL", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "anibloom-schedule-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const echoMode = async (_request, options) => Response.json({ mode: options.scheduleMode ?? "broadcast" });
+  const handler = createAddonProfileHandler({ origin, store: createLocalProfileStore(directory),
+    serveCatalog: echoMode, servePreview: echoMode });
+  const choices = { titleStyle: "english", catalog: ["upcoming_3_days", "previous_3_days"] };
+  const profile = await createProfile(handler, choices);
+  const { id, configurePath, cookie } = profile;
+  async function mode(path) { return (await (await handler(request(path, { cookie }))).json()).mode; }
+  const route = row => `/${id}/catalog/series/${row}.json`;
+  const update = scheduleMode => handler(request(configurePath, { cookie, form: {
+    action: "save", ...choices, password, ...(scheduleMode && { scheduleMode }),
+  } }));
+  for (const row of choices.catalog) assert.equal(await mode(route(row)), "broadcast");
+  assert.equal((await update("sub")).status, 303);
+  assert.equal((await update(undefined)).status, 303);
+  for (const row of choices.catalog) {
+    assert.equal(await mode(route(row)), "sub");
+    assert.equal(await mode(configurePath + "?preview=" + row), "sub");
+    assert.equal(await mode(configurePath + "?preview=" + row + "&scheduleMode=broadcast"), "broadcast");
+  }
+  assert.match(await (await handler(request(configurePath + "?step=2", { cookie }))).text(), /value="sub" selected/);
+  assert.equal((await update("dub")).status, 400);
+  assert.equal((await update("broadcast")).status, 303);
+  assert.equal(await mode(route("upcoming_3_days")), "broadcast");
+});

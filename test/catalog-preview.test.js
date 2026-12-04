@@ -97,3 +97,18 @@ test("rolling previews fetch one schedule page and filter ineligible or out-of-w
   assert.equal(calls, 1);
   assert.equal(data.metas.length, 1);
 });
+
+test("broadcast and subbed rolling previews use separate caches across both rows", async () => {
+  function feed(name) {
+    return async (start, end) => [{ airingAt: (start + end) / 2000,
+      media: { id: 5, isAdult: false, format: "TV", title: { english: name } } }];
+  }
+  const { app } = fixture({ fetchSchedule: feed("Broadcast"), fetchSubSchedule: feed("Subbed") });
+  for (const id of ["upcoming_3_days", "previous_3_days"]) {
+    const path = "/preview/series/" + id + ".json";
+    for (const [options, expected] of [[{}, "Broadcast"], [{ scheduleMode: "sub" }, "Subbed"], [{}, "Broadcast"]]) {
+      const response = await app.fetch(request(path), options);
+      assert.equal((await response.json()).metas[0].name, expected);
+    }
+  }
+});

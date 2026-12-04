@@ -35,6 +35,10 @@ One additional ranked catalog is included in the **original** manifest:
 
 **Manage your Home rows in Nuvio:** In supported Nuvio Web clients, go to **Settings → Home** to show, hide, and reorder catalog rows. On supported TV/mobile clients, look for **Catalog Customization** or **Reorder Home Catalogs**. The exact menu may vary by platform/version; disabling a catalog on some clients may also make it unavailable to collections. Installing all nine catalogs may increase initial requests until unwanted rows are disabled, particularly for the ranked feed. AniBloom itself does not auto-fetch all nine from the homepage. [Nuvio Web settings documentation](https://orochibraru.com/nuvio-web/docs/profiles-and-settings).
 
+Profile setup offers an **Episode schedule** choice for **Upcoming 3 days** and **Previous 3 days**. Original broadcast is the default for public installs and profiles. English-subbed uses scheduled English subtitle releases from [AnimeSchedule](https://animeschedule.net/). Only confirmed sub entries with a linked AniList title qualify. Each episode moves from upcoming to previous at its scheduled sub time. Switching the preference keeps the same manifest URL.
+
+Set `ANIMESCHEDULE_API_TOKEN` on the server to enable English-subbed schedules. Use one AnimeSchedule application token per AniBloom instance. Users only choose a preference. The server shares timetable and title-ID lookups across profiles. For the local preview, load the Git-ignored `.env.animeschedule.local` alongside your existing preview environment (for example, with Node's `--env-file=.env.animeschedule.local` flag). [API registration](https://animeschedule.net/api/v3/documentation)
+
 Existing `/extended` and `/ranked` manifest URLs remain supported as compatibility aliases and now return the same nine catalogs. Old installations may cache the two retired schedule rows. Refresh or remove/reinstall AniBloom after a future deployment. The former same-day and seven-day catalog URLs now return HTTP 404; no hidden endpoints remain.
 
 ## What AniBloom is not

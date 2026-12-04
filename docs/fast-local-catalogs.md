@@ -88,7 +88,9 @@ Provider precedence and title/franchise verification remain unchanged.
 
 The optimized full catalog build shares a 20-second deadline across AniList,
 mapping providers, recovery and response-body consumption. Existing shorter
-provider timeouts remain effective. Deadline expiry aborts outstanding HTTP work,
+provider timeouts remain effective. IDMapper’s three-second batch budget and Anime Mapper’s
+750 ms per-record budget include reading the JSON body. When either times out,
+the remaining identity sources can still resolve the title. Deadline expiry aborts outstanding HTTP work,
 prevents publication of a partially completed page, and returns a retryable 503.
 A shared build owns this deadline; closing one browser preview does not cancel a
 separate catalog build or other callers' shared work.
