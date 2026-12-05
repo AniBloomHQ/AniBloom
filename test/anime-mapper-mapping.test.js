@@ -291,3 +291,22 @@ test("Anime Mapper does not canonicalize related anime with different installmen
 
   assert.equal(result.has(195540), false);
 });
+
+test("a stalled Anime Mapper body releases its worker and the next title still resolves", { timeout: 2500 }, async () => {
+  clearAnimeMapperCache();
+  const rows = [{ id: 501, idMal: 601 }, { id: 502, idMal: 602 }];
+  let stalledSignal;
+  const mappings = await resolveAniListMappingsByAnimeMapper(rows, {
+    concurrency: 1,
+    fetchImpl: async (url, { signal }) => {
+      if (url.endsWith("/601.json")) {
+        stalledSignal = signal;
+        return { ok: true, json: () => new Promise(() => {}) };
+      }
+      return response({ mappings: { mal: 602, anilist: 502, tvdb: 1234 } });
+    },
+  });
+  assert.equal(stalledSignal.aborted, true);
+  assert.deepEqual([...mappings.keys()], [502]);
+  assert.equal(mappings.get(502)[0].tvdbId, 1234);
+});

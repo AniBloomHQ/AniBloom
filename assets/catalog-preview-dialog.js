@@ -76,6 +76,9 @@
     const params = configurationPath
       ? new URLSearchParams({ preview: card.dataset.previewCatalog, titleStyle: titleStyle.value })
       : new URLSearchParams({ type: card.dataset.previewType, id: card.dataset.previewCatalog });
+    if (configurationPath && ["upcoming_3_days", "previous_3_days"].includes(card.dataset.previewCatalog)) {
+      params.set("scheduleMode", document.getElementById("episode-schedule").value);
+    }
     const url = `${configurationPath || "/api/catalog-preview"}?${params}`;
     const cached = cache.get(url);
     if (cached && cached.expiresAt > Date.now()) {

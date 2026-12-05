@@ -1,5 +1,6 @@
 import { getCatalogFilter, getRollingCatalogRange, isEligibleRollingMedia } from "./catalog-source.js";
-import { catalogDefinitions, getSeasonInfo } from "../lib/catalog-config.js";
+import { querySubSchedulePage } from "../lib/catalog-animeschedule.js";
+import { usesSubSchedule, catalogDefinitions, getSeasonInfo } from "../lib/catalog-config.js";
 import { queryAnime, queryAiringSchedulePage } from "../lib/catalog-anilist.js";
 import { toMetaFromAniList } from "../lib/catalog-meta.js";
 import { projectCatalogPosters } from "../lib/catalog-poster-providers.js";
@@ -10,13 +11,13 @@ import { projectCatalogMetas } from "../lib/title-preference.js";
 
 /** Display-only samples never invoke provider mapping or advertise playable IDs. */
 export function createCatalogPreviewHandler({
-  fetchAnime = queryAnime, fetchSchedule = queryAiringSchedulePage,
+  fetchAnime = queryAnime, fetchSchedule = queryAiringSchedulePage, fetchSubSchedule = querySubSchedulePage,
   getCache = getCatalogRuntimeCache, setCache = setCatalogRuntimeCache,
   acquirePermit = acquireCatalogRequestPermit, now = () => new Date(),
 } = {}) {
   const pending = new Map();
   return {
-    async fetch(request, { titlePreference = "english" } = {}) {
+    async fetch(request, { titlePreference = "english", scheduleMode } = {}) {
       const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" };
       const send = (body, status = 200, extra = {}) => new Response(JSON.stringify(body), { status, headers: { ...headers, ...extra } });
       if (request.method === "OPTIONS") return send({}, 200, { "Access-Control-Allow-Methods": "GET, OPTIONS" });
@@ -32,14 +33,14 @@ export function createCatalogPreviewHandler({
       const permit = await acquirePermit(request);
       if (!permit.allowed) return send({ error: "Too many requests" }, 429, { "Retry-After": String(Math.max(1, Math.ceil(permit.retryAfterMs / 1000))) });
       try {
-        const completed = await getCache(catalogResponseCacheKey({ id, seasonInfo: info, skip: 0, search: "" }));
+        const completed = await getCache(catalogResponseCacheKey({ id, seasonInfo: info, skip: 0, search: "", scheduleMode }));
         let metas;
         let artworkSource = "anilist";
         if (Array.isArray(completed?.metas)) {
           metas = projectCatalogPosters(completed.metas);
           artworkSource = "catalog";
         } else {
-          const key = catalogCacheKey("catalog-preview", { id, info });
+          const key = catalogCacheKey("catalog-preview", { id, info, ...(usesSubSchedule(id, scheduleMode) && { scheduleMode }) });
           metas = await getCache(key);
           if (!Array.isArray(metas)) {
             if (!pending.has(key)) {
@@ -50,7 +51,8 @@ export function createCatalogPreviewHandler({
                 else {
                   const range = getRollingCatalogRange(id, date);
                   const future = id === "upcoming_3_days";
-                  const schedules = await fetchSchedule(range.start, range.end, future, 1, future ? "TIME" : "TIME_DESC");
+                  const schedule = usesSubSchedule(id, scheduleMode) ? fetchSubSchedule : fetchSchedule;
+                  const schedules = await schedule(range.start, range.end, future, 1, future ? "TIME" : "TIME_DESC");
                   rows = schedules.filter(row => row.airingAt * 1000 > range.start && row.airingAt * 1000 < range.end && isEligibleRollingMedia(row.media)).map(row => row.media);
                 }
                 const seen = new Set();
