@@ -17,6 +17,36 @@ function cacheDimensions({ id = "current_season", skip = 0, search = "" } = {}) 
   return { id, seasonInfo: getSeasonInfo(new Date()), skip, search };
 }
 
+test("profile exclusions apply before skip without caching personalized catalog results", async t => {
+  const pages = new Map();
+  for (const offset of [0, 50, 100]) {
+    const metas = offset === 100 ? [] : Array.from({ length: 50 }, (_, index) => {
+      const anilistId = offset + index + 1;
+      return { id: `anilist:${anilistId}`, name: `Title ${anilistId}`, type: "series", extra: { anilistId } };
+    });
+    pages.set(catalogResponseCacheKey(cacheDimensions({ skip: offset })), { metas, freshUntil: Date.now() + 60_000 });
+  }
+  setCatalogRequestRateLimiterForTests({ async limit() { return { success: true }; } });
+  setCatalogRuntimeCacheForTests({ async get(key) {
+    assert.ok(pages.has(key), "only shared source pages are read");
+    return pages.get(key);
+  }, async set() { assert.fail("personalized results must not be stored"); } });
+  t.after(() => {
+    setCatalogRuntimeCacheForTests(null);
+    setCatalogRequestRateLimiterForTests(null);
+  });
+  const request = skip => new Request(`https://example.test/catalog/series/current_season.json?skip=${skip}`);
+  const excludeAniListIds = new Set(Array.from({ length: 49 }, (_, index) => index + 1));
+  const first = await catalogSource.fetch(request(0), { excludeAniListIds });
+  const second = await catalogSource.fetch(request(50), { excludeAniListIds });
+  assert.equal(first.headers.get("cache-control"), "no-store");
+  assert.deepEqual((await first.json()).metas.map(meta => meta.extra.anilistId),
+    Array.from({ length: 50 }, (_, index) => index + 50));
+  assert.deepEqual((await second.json()).metas.map(meta => meta.extra.anilistId), [100]);
+  const generic = await catalogSource.fetch(request(0));
+  assert.equal((await generic.json()).metas[0].extra.anilistId, 1);
+});
+
 test("catalog response schema upgrade uses a new key without changing unrelated hashed cache keys", () => {
   const dimensions = cacheDimensions();
   const legacyKey = catalogCacheKey("catalog-response", dimensions);

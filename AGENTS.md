@@ -1,5 +1,10 @@
 # AniBloom repository instructions
 
+## Local preview
+
+- After changes to the running app, restart the AniBloom preview on [localhost:3017](http://localhost:3017) with the latest workspace code as part of the task. If the preview is stopped, start it on the same port. Reuse the existing local configuration, including OAuth and profile storage.
+- Before reporting completion, verify that port 3017 is serving the updated app and check the changed behavior there. If a restart interrupted an in-progress AniList setup, tell the user to reconnect.
+
 ## Session handoff
 
 - Start each session by reading [HANDOFF.md](HANDOFF.md) and checking the current branch, working tree, and `origin`. Use the handoff as context. The current user's instructions govern what work is authorized.

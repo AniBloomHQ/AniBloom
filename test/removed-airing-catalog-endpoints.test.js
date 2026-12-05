@@ -79,8 +79,8 @@ test("homepage lists nine catalog cards and no retired schedule links or labels"
   let html;
   home({}, { status(status) { assert.equal(status, 200); return this; },
     setHeader() {}, send(value) { html = value; } });
-  assert.match(html, /Nine supported catalogs/);
-  assert.match(html, /All 9 catalogs are included/);
+  assert.match(html, /9 built-in catalogs/);
+  assert.match(html, /connect your AniList account during <a href="#install">profile setup<\/a> to import your own anime lists as additional catalogs/);
   assert.equal((html.match(/class="catalog-card"/g) || []).length, 8);
   assert.equal((html.match(/class="catalog-card catalog-card-optional"/g) || []).length, 1);
   assert.match(html, /Top Anime of the Season/);

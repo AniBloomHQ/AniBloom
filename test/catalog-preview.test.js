@@ -40,6 +40,17 @@ test("the direct serverless preview stays English regardless of query parameter 
   assert.equal((await app.fetch(request("/unknown?type=series&id=current_season"))).status, 404);
 });
 
+test("a completed-title preview fills its sample without changing the shared preview", async () => {
+  const { app } = fixture();
+  const path = "/preview/series/current_season.json";
+  const excluded = new Set(Array.from({ length: 15 }, (_, i) => i + 1));
+  const filtered = await app.fetch(request(path), { excludeAniListIds: excluded });
+  assert.equal(filtered.headers.get("cache-control"), "no-store");
+  assert.deepEqual((await filtered.json()).metas.map(meta => meta.name),
+    Array.from({ length: 12 }, (_, i) => `Title ${15 + i}`));
+  assert.equal((await (await app.fetch(request(path))).json()).metas[0].name, "Title 0");
+});
+
 test("previews coalesce simultaneous requests across default and legacy paths", async () => {
   const { app, calls } = fixture();
   const [english, romaji] = await Promise.all([

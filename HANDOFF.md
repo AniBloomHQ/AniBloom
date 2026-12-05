@@ -1,13 +1,22 @@
 # AniBloom development handoff
 
-Verified November 24, 2026, Manila time.
+GitHub merge verified December 5, 2026, Manila time. The device-testing notes below date from November 24.
 
-## Current state
+## Schedule release
+
+GitHub confirmed `refs/heads/codex/english-subbed-schedules` at [415d3fc](https://github.com/AniBloomHQ/AniBloom/commit/415d3fcc1562f077ec940fe206a6ebdad2d64f95) in AniBloomHQ/AniBloom. [PR #585](https://github.com/AniBloomHQ/AniBloom/pull/585) was squash-merged into `main`. GitHub confirmed `refs/heads/main` at [b0b9ebb](https://github.com/AniBloomHQ/AniBloom/commit/b0b9ebbb1664e676c6dd6d450f6c1fb097280930). All five required PR checks passed. The mobile Chrome smoke test passed on retry following an intermittent setup-dialog close timeout. Post-merge [CI](https://github.com/AniBloomHQ/AniBloom/actions/runs/47454654521), [CodeQL](https://github.com/AniBloomHQ/AniBloom/actions/runs/47454654465), and the [secret scan](https://github.com/AniBloomHQ/AniBloom/actions/runs/47454654490) passed on main. The [controlled Vercel release](https://github.com/AniBloomHQ/AniBloom/actions/runs/47454654497) was skipped.
+
+The scoped commit adds the optional English-subbed schedule for the two rolling three-day catalogs and bounds IDMapper and Anime Mapper response-body reads on cold builds. Public installs and profiles default to the original broadcast schedule. English-subbed requires the server-side `ANIMESCHEDULE_API_TOKEN`. The initial PR audit flagged the transitive cross-spawn dependency. The follow-up lockfile selects 7.1.2 within the existing range. The final head passed all 629 local tests and the production npm audit reported zero vulnerabilities. Live-data checks on the candidate returned 50 upcoming and 38 previous titles on broadcast, and 43 upcoming and 24 previous titles on English-subbed.
+
+Local main was fast-forwarded to `b0b9ebb` after PR #585, preserving the profile, AniList, smart-catalog, and UI work. That work adds a seven-step setup, saved profile dashboard, imported AniList lists, rules-based catalogs, and lineup previews. The four-step wizard documented in the November baseline below describes the earlier release. Vercel deployment, production token configuration, and production verification remain on hold until limits refresh. The earlier production check returned HTTP 402 with `DEPLOYMENT_DISABLED` for both catalog routes.
+
+## November 24 baseline
 
 AniBloom is a Node.js ESM catalog addon for Nuvio. It serves AniList discovery catalogs and UUID-based profiles with selectable catalogs and anime title language. The next task is to verify on Nuvio TV, then Android, that each client refreshes an installed Redis-backed profile after an edit using the original manifest URL.
 
 - Canonical repository is [AniBloomHQ/AniBloom](https://github.com/AniBloomHQ/AniBloom). The verified application baseline is [`d5f72de`](https://github.com/AniBloomHQ/AniBloom/commit/d5f72de39abdd18f4e3698b2f8d128040fc4ed64), the squash merge of [PR #583](https://github.com/AniBloomHQ/AniBloom/pull/583). [PR #582](https://github.com/AniBloomHQ/AniBloom/pull/582) added saved profiles and catalog previews.
 - [`AGENTS.md`](AGENTS.md) records the handoff refresh procedure for future Codex pushes and merges. Recheck Git when starting a new session to see any documentation or application changes after the baseline.
+- The handoff files were published in [PR #584](https://github.com/AniBloomHQ/AniBloom/pull/584). Local and GitHub `main` match at [`4db8af2`](https://github.com/AniBloomHQ/AniBloom/commit/4db8af2593579d6ede9557b2ca5af0ef65eb7e69). All five GitHub checks passed, and the [production release workflow was skipped](https://github.com/AniBloomHQ/AniBloom/actions/runs/45321967303). This post-merge note is a local handoff refresh.
 - The Redis pilot was running on this Mac at [Configure](http://localhost:3017/configure) and [Sign in](http://localhost:3017/login). Both returned HTTP 200. Recheck listener and storage before using it in a new session. Keep AniBloom's preview on port 3017.
 - Vercel deployment is on hold at the user's request. The [production release workflow was skipped](https://github.com/AniBloomHQ/AniBloom/actions/runs/45299014474) for the merge. The public Vercel manifest last returned HTTP 402 with `DEPLOYMENT_DISABLED`. Current hosted availability is unverified.
 
@@ -57,5 +66,5 @@ The user approved testing with the existing Redis pilot, TV first and Android se
 ## New session prompt
 
 ```text
-Read AGENTS.md and HANDOFF.md. Recheck Git status, the canonical AniBloomHQ/AniBloom remote, and the Redis pilot on localhost:3017. Resume on-device testing of one Redis-backed profile in Nuvio TV first, then Android. The server rehearsal already passed. Confirm that saving edits and refreshing each installed client shows the new language and catalogs at the same manifest URL. Confirm device readiness and LAN permission before exposing a disposable test manifest. Keep Vercel deployment on hold.
+Read AGENTS.md and HANDOFF.md. PR #585 is merged. Check GitHub main and the current profile-work PR status before continuing. Keep Vercel on hold until the user confirms limits have refreshed. When deployment resumes, configure the production server-side AnimeSchedule token and verify both three-day catalogs in broadcast and English-subbed modes.
 ```

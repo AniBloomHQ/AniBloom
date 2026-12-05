@@ -13,6 +13,10 @@
       "destination": "/api/addon-profile?mode=login"
     },
     {
+      "source": "/anilist/callback",
+      "destination": "/api/addon-profile?mode=anilist-callback"
+    },
+    {
       "source": "/:legacy(romaji|native|extended|ranked|betterposters|postersplus)+/configure",
       "destination": "/api/addon-profile?mode=setup"
     },

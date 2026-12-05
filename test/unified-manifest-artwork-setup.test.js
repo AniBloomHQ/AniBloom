@@ -132,7 +132,7 @@ test("artwork manifest routes project posters from the same existing cached iden
 
 test("homepage shows nine catalogs and setup choices for the default install and saved profiles", () => {
   const html = homepage();
-  const names = [...html.matchAll(new RegExp("<strong>([^<]+)</strong>", "g"))].map(x => x[1]);
+  const names = [...html.matchAll(/<span class="catalog-copy"><strong>([^<]+)<\/strong>/g)].map(([, name]) => name);
   assert.deepEqual(names, [
     "Upcoming 3 days", "Previous 3 days", "Current Season", "Current Season Movies",
     "Previous Season", "Previous Season Movies", "Upcoming Season", "Upcoming Season Movies",

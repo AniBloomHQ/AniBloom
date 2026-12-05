@@ -10,13 +10,17 @@
 
 > Where anime blooms.
 
-**AniBloom is a catalog-only addon for Nuvio.** It advertises all **nine supported catalogs** through one default manifest, including seasonal anime and movies, episode schedules, and popularity-ranked discovery. Choose which rows to display using your Nuvio catalog controls. This is development code: production remains on the last deployed version until a separately authorized release.
+**AniBloom is a catalog-only addon for Nuvio.** The default manifest includes **9 built-in catalogs** for seasonal anime and movies, episode schedules, and popularity-ranked discovery. Choose which rows to display using your Nuvio catalog controls.
+
+[Create a profile](#saved-profiles) to choose English or Japanese titles and reorder your catalogs. You can also **connect your AniList account** to import your own anime lists as additional catalogs. Preview and review the lineup before saving your personal manifest.
+
+The public deployment follows the latest authorized release.
 
 [Install AniBloom](https://anibloom.vercel.app/manifest.json) · [Homepage](https://anibloom.vercel.app/) · [Support the addon](https://buymeacoffee.com/mark475) · [Releases](https://github.com/AniBloomHQ/AniBloom/releases)
 
 ## What AniBloom is
 
-AniBloom advertises these nine catalogs through one manifest:
+The default manifest includes these built-in catalogs.
 
 - **Upcoming 3 days** — Anime with new episodes airing in the next 3 days.
 - **Previous 3 days** — Anime that aired in the last 3 days.
@@ -26,9 +30,6 @@ AniBloom advertises these nine catalogs through one manifest:
 - **Previous Season Movies** — Movies from the recently ended season.
 - **Upcoming Season** — Anime from the next upcoming season.
 - **Upcoming Season Movies** — Movies from the next upcoming season.
-
-One additional ranked catalog is included in the **original** manifest:
-
 - **Top Anime of the Season** — Popular current-season anime using upstream popularity ordering.
 
 **Finding Top Anime in Nuvio:** This is the **ninth catalog** in the manifest. Some Nuvio versions display only the first eight Home rows initially, so an installed addon can be working correctly even if Top Anime is not immediately visible. In Nuvio Web, open **Settings → Home** to enable or reorder the Top Anime row; on supported TV/mobile builds, look for Catalog Customization. Do not install a separate ranked/extended manifest: those are compatibility aliases of the same nine catalogs.
@@ -74,11 +75,11 @@ https://anibloom.vercel.app/manifest.json
 
 ### Guided setup and website previews (development)
 
-Select **Start setup** in the homepage's **Get started** section to open the
-default English installation in Nuvio, configure a profile, or sign in to a saved
-profile. On a local HTTP preview, **Install default manifest** opens the public
-HTTPS addon in Nuvio. Use **Open local manifest URL for manual setup** to test
-the local addon.
+Select **Start setup** in the homepage’s **Get started** section to install the
+default manifest, configure a profile, or sign in. If you’re already signed in,
+**View profile** opens your dashboard. On a local HTTP preview, **Install
+default manifest** opens the public HTTPS addon in Nuvio. Use **Open local manifest
+URL for manual setup** to test the local addon.
 
 Select any catalog card to open a poster-and-title preview. A preview uses a
 prepared catalog when available; otherwise it requests one AniList discovery
@@ -95,17 +96,17 @@ These homepage changes are available in local source until separately released.
 For a local instance whose manifests should also point locally, run:
 
 ```bash
-ANIBLOOM_PUBLIC_ORIGIN=http://localhost:3000 npm run dev
+PORT=3017 ANIBLOOM_PUBLIC_ORIGIN=http://localhost:3017 npm run dev
 ```
 
-Open `http://localhost:3000`. A localhost manifest URL works only on the
+Open `http://localhost:3017`. A localhost manifest URL works only on the
 same computer. For another device, configure a reachable LAN or HTTPS origin as
 described below; local HTTP installation depends on the Nuvio client.
 
-If Codex browser annotations are blocked on local profile pages, the dev server
-accepts the browser's exact CSP stylesheet hashes in
-`ANIBLOOM_DEV_PROFILE_STYLE_HASHES` as a space-separated list of `sha256-…` values.
-The hashes apply to profile HTML served on the configured loopback origin.
+The dev server allows the known Codex browser annotation styles on profile pages
+served on the configured loopback origin. If a Codex update changes those styles,
+set `ANIBLOOM_DEV_PROFILE_STYLE_HASHES` to the new `sha256-…` values separated by
+spaces and restart the preview. Set it to an empty string to disable the allowance.
 
 The local server also enables prepared-page persistence, verified identity reuse,
 compact provider lookup caching, and bounded catalog builds. See the
@@ -122,16 +123,41 @@ filename to test with isolated empty storage; the default cache file is retained
 
 ### Saved profiles
 
-Choose **Configure a profile** in **Start setup** or visit `/configure`. To edit a saved profile, sign in from `/login` with its UUID and password or open its `/<UUID>/configure` page. Both use the same four steps:
+Choose **Configure a profile** in **Start setup** or visit `/configure` to start at **Select Language**. Sign in with the UUID and password to open your read-only dashboard. It shows your saved language, AniList connection, and catalog lineup. Preview a catalog or the full lineup, or choose **Edit profile** to start at Step 1. **Back to home** keeps your session active so you can return through **View profile**. Setup and editing follow these seven steps.
 
 1. **Select Language.** Choose English or Japanese for anime titles and catalog names. Japanese prefers the original AniList title. Existing Romaji profiles use English at the same UUID.
-2. **Select Catalog.** Select and order at least one of the nine catalogs. Use **Preview** to see up to 12 sample titles in the selected language, including for unchecked catalogs.
-3. **Save Profile.** Create a password for a new profile or confirm changes with the existing password. Keep it somewhere safe because there is no password recovery. Edits keep the same UUID and manifest URL.
-4. **Install Addon.** Choose **Install in Nuvio** on HTTPS or copy the `/<UUID>/manifest.json` URL for manual installation. Anyone with the URL can use the profile. If it is already installed, refresh it in Nuvio to load the saved changes.
+2. **Select Built-in Catalogs.** Choose from the nine built-in catalogs. Start with **All 9**, **Seasonal Series**, or **Movies Only**, then adjust the selection. Use **Preview** to see sample titles in the selected language.
+3. **Create Smart Catalogs.** Build rule-based catalogs. Use **Preview** beside any saved draft row to see matches, or **Edit** to change its rules in a modal. If you already selected a built-in catalog, you can select **Next** to skip this step.
+4. **Integrate AniList.** When AniList sign-in is enabled, choose **Connect AniList** and approve access. You’ll return to Step 4 with your title language, built-in selections, and smart catalogs intact. Search by list name or turn on **Selected only** to check your picks.
+5. **Review Catalogs.** Arrange built-in, AniList, and smart catalogs in manifest order. Rename a row, remove it, or set it to **Discover only** to keep it off Home by default in supported Nuvio clients. **Undo** reverses your latest catalog edit. Select **Preview lineup** to open a modal with stacked sample poster rows, or open a single catalog’s **Preview**.
+6. **Save Profile.** Create a password for a new profile or confirm changes with the existing password. Keep it somewhere safe because there is no password recovery. Edits keep the same UUID and manifest URL.
+7. **Install Addon.** Choose **Check manifest** to verify that the link opens from this browser and see the catalog count. Choose **Install in Nuvio** on HTTPS or copy the `/<UUID>/manifest.json` URL for manual installation. Open the guide for Nuvio TV or Android for help installing or refreshing it. A localhost URL works only on the device running AniBloom.
 
-Click a step in the progress bar once the required fields in earlier steps are complete. Clicking **Install Addon** from the form saves the profile first and opens the install page after the password check.
+Click a step in the progress bar once the required fields in earlier steps are complete. On phones, **Back** and **Next** stay within reach while you scroll the wizard. If you reload while creating a profile, use **Resume setup** to recover recent choices in the same tab or **Start fresh** to clear the draft. You’ll enter your password when you’re ready to save.
 
 Poster labels stay English. The public `/manifest.json` and legacy language aliases serve English titles with all nine catalogs.
+
+#### Smart catalogs
+
+Create up to six rule-based rows per profile without connecting an AniList account. Choose series or movies, then optionally filter by genre, release status, release date, and minimum AniList score. Choose a sort order, preview matches, and select **Use this catalog** to add the row. Results change as titles match the rules. Nuvio’s own Home settings can also affect which rows appear.
+
+Smart catalogs and imported AniList lists group linked seasons, cours, and numbered or subtitled installments into a single card per series. Explicitly titled bonus episodes can join their verified parent series. The card uses the main series title and AniList cover when available. Its position follows the first matching installment in the smart catalog sort or AniList list order.
+
+#### AniList catalogs
+
+- Connect your own AniList account to import anime lists, including lists on a private profile. **Refresh lists** shows when the fetch succeeded and any additions, removals, or changes since the lists shown in the wizard were loaded. Use **Preview** to sample a list before selecting it.
+- A list with one media type keeps its AniList name. A mixed list appears as two catalogs, such as **Watching (Series)** and **Watching (Movies)**. AniBloom imports anime only.
+- Anyone with your saved manifest URL can see the titles in the AniList lists you include, including private entries. Uncheck a list and save to remove it, or use **Disconnect AniList** to remove all imported catalogs.
+- Enable **Hide completed anime in built-in catalogs** to filter titles you’ve marked completed on AniList. The filter applies to your profile’s built-in catalogs and their previews while the selected AniList connection is active. AniList imports keep their own list contents.
+- From **Install Addon**, select **Integrate AniList** in the progress bar to return to your lists. If a list gains or loses a media type, use **Refresh lists**, save, and refresh the add-on in Nuvio.
+
+#### Enable AniList sign-in on your instance
+
+Register an application in [AniList developer settings](https://anilist.co/settings/developer). Its redirect URL must be the configured `ANIBLOOM_PUBLIC_ORIGIN` followed by `/anilist/callback`. The local preview uses `http://localhost:3017/anilist/callback` when the origin is `http://localhost:3017`. Configure `ANILIST_CLIENT_ID`, `ANILIST_CLIENT_SECRET`, and `ANIBLOOM_ANILIST_ENCRYPTION_KEY` on the server. Generate the encryption key with `openssl rand -hex 32` and keep it stable across restarts. Use HTTPS for hosted instances. If you change the encryption key or the AniList authorization expires, users need to reconnect and choose their lists again.
+
+AniBloom encrypts AniList access tokens and uses them to read anime lists. AniList grants broad tokens and does not issue refresh tokens. List memberships are cached in server memory for up to five minutes. Discovery catalogs stay available in your saved manifest on the same URL.
+
+#### Use your saved profile in Nuvio
 
 - **Nuvio TV:** Add the manifest URL on the TV. Use the profile's configuration link on your phone to edit it, then use **Refresh add-ons** on TV to request the updated manifest.
 - **Nuvio Android:** Use **Configure** on the installed add-on to open the profile's sign-in page. After saving, refresh the add-on if catalog changes aren't visible.

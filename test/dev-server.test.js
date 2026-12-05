@@ -45,11 +45,15 @@ test("preview server does not expose files outside the assets directory", async 
   assert.equal(response.status, 404);
 });
 
-test("opt-in profile stylesheet hashes only apply on the configured loopback origin", async (t) => {
-  const hash = "sha256-62lPaUtpvg47KrxPOXYc0Ki8fkE6PNsbY5I9DpyEwZ4=";
+test("Codex annotation styles work by default only on the configured loopback origin", async (t) => {
+  const hashes = [
+    "sha256-62lPaUtpvg47KrxPOXYc0Ki8fkE6PNsbY5I9DpyEwZ4=",
+    "sha256-6ddE/BE/E7OfXOyznfBSKxo7Dfm3OMuxy0O5a2y6TqI=",
+    "sha256-OUoShR0c3lqWNHEaHdorwfYnp/0EJHI/7QhTEUtan9w=",
+  ];
   const profileOrigin = "http://localhost:3017";
   assert.throws(() => createPreviewServer({ profileStyleHashes: "unsafe-inline" }), /SHA-256/);
-  const server = createPreviewServer({ profileOrigin, profileStyleHashes: hash });
+  const server = createPreviewServer({ profileOrigin });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -63,9 +67,11 @@ test("opt-in profile stylesheet hashes only apply on the configured loopback ori
   });
   for (const route of ["/configure", "/login"]) {
     const policy = await readPolicy(route, "localhost:3017");
-    assert.ok(policy.includes(`style-src 'self' '${hash}'`));
+    assert.equal(policy.split("; ").find(directive => directive.startsWith("style-src ")),
+      `style-src 'self' ${hashes.map(hash => `'${hash}'`).join(" ")}`);
     assert.match(policy, /default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'/);
     assert.doesNotMatch(policy, /unsafe-inline/);
     assert.doesNotMatch(await readPolicy(route, "preview.example"), /style-src/);
+    assert.doesNotMatch(await readPolicy(route, "localhost:3018"), /style-src/);
   }
 });
