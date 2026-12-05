@@ -21,7 +21,7 @@ test("homepage contains only the remaining ranked additional catalog card", () =
   const additional = html.split(marker)[1]?.split("</section>")[0];
   assert.ok(additional);
   assert.match(additional, /<h3 id="optional-catalogs-heading">More included catalogs<\/h3>/);
-  assert.match(additional, /All 9 catalogs/);
+  assert.match(additional, /Top Anime of the Season is the ninth built-in catalog/);
   assert.match(additional, /extra requests/);
   assert.equal((additional.match(/class="catalog-card catalog-card-optional"/g) || []).length, 1);
   assert.deepEqual([...additional.matchAll(/<strong>([^<]+)<\/strong>/g)].map(([,label]) => label),

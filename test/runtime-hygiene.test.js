@@ -79,6 +79,7 @@ test("every retained Vercel runtime module has a serverless default export", asy
 test("README matches the public AniBloom product, installation, catalog and support information", async () => {
   const readme = await readFile("README.md", "utf8");
   const home = await readFile("api/home-selector.js", "utf8");
+  const footer = await readFile("lib/site-footer.js", "utf8");
   const versionSource = await readFile("api/version.js", "utf8");
   const releaseState = JSON.parse(await readFile("ops/release-state.json", "utf8"));
   const addonVersion = versionSource.match(/ADDON_VERSION = "([^"]+)"/)?.[1];
@@ -89,9 +90,10 @@ test("README matches the public AniBloom product, installation, catalog and supp
   assert.ok(readme.includes("https://anibloom.vercel.app/manifest.json"));
   assert.ok(readme.split(/\r?\n/).some(line => line === "[Install AniBloom](https://anibloom.vercel.app/manifest.json) · [Homepage](https://anibloom.vercel.app/) · [Support the addon](https://buymeacoffee.com/mark475) · [Releases](https://github.com/AniBloomHQ/AniBloom/releases)"));
   assert.doesNotMatch(readme, /buymeacoffee\.com\/melgom475/i);
-  assert.match(home, /process\.env\.DONATION_URL/);
-  assert.match(home, /DEFAULT_DONATION_URL = "https:\/\/buymeacoffee\.com\/mark475"/);
-  assert.match(home, /url\.protocol !== "https:"/);
+  assert.match(home, /getDonationUrl\(\)/);
+  assert.match(footer, /process\.env\.DONATION_URL/);
+  assert.match(footer, /DEFAULT_DONATION_URL = "https:\/\/buymeacoffee\.com\/mark475"/);
+  assert.match(footer, /url\.protocol === "https:"/);
   assert.ok(isValidNextReleaseVersion(releaseState.lastDeploymentVersion, releaseState.nextReleaseVersion, releaseState.supersededReleaseVersions));
   assert.ok(!readme.includes("| Anime series | Recent releases & movies |"));
   assert.doesNotMatch(readme, /Anime series|Recent releases & movies/);

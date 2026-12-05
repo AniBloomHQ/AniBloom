@@ -44,6 +44,7 @@ import {
 } from "../lib/catalog-runtime-cache.js";
 import {
   isCatalogDiagnosticsEnabled,
+  MAX_CATALOG_SKIP,
   normalizeCatalogRequestOptions,
 } from "../lib/catalog-request-guard.js";
 import { acquireCatalogRequestPermit } from "../lib/catalog-request-rate-limiter.js";
@@ -225,7 +226,7 @@ export function recordRollingCatalogDiagnostics(target, counts = {}) {
 
 export default { fetch: fetchCatalog };
 
-export async function fetchCatalog(request, { titlePreference = "english", scheduleMode } = {}) {
+export async function fetchCatalog(request, { titlePreference = "english", scheduleMode, excludeAniListIds } = {}) {
   // Use Vercel's Web-standard Request interface to avoid the legacy
   // IncomingMessage adapter and its deprecated URL parsing path.
   const url = new URL(request.url);
@@ -289,31 +290,45 @@ export async function fetchCatalog(request, { titlePreference = "english", sched
       );
     }
     const cachePolicy = getCatalogRuntimeCachePolicy(id);
-    const cacheKey = catalogResponseCacheKey({ id, seasonInfo, skip, search, genre, scheduleMode });
-    try {
+    async function readPage(offset) {
+      const cacheKey = catalogResponseCacheKey({ id, seasonInfo, skip: offset, search, genre, scheduleMode });
       if (!diagnosticsEnabled) {
         const cached = await getCatalogRuntimeCache(cacheKey);
         if (cached && Array.isArray(cached.metas)) {
-          if (Number(cached.freshUntil) > Date.now()) {
-            return send({ metas: project(cached.metas) }, 200, null, false, id);
-          }
-
-          await scheduleCatalogRefresh(cacheKey, id, seasonInfo, skip, search, genre, cachePolicy, scheduleMode);
-          return send(
-            { metas: project(cached.metas) },
-            200,
-            { "X-Nuvio-Catalog-Stale": "1", "Cache-Control": "no-store" },
-            false,
-            id,
-          );
+          if (Number(cached.freshUntil) > Date.now()) return { metas: cached.metas };
+          await scheduleCatalogRefresh(cacheKey, id, seasonInfo, offset, search, genre, cachePolicy, scheduleMode);
+          return { metas: cached.metas, stale: true };
         }
       }
-
-      const build = () => buildCatalog(id, seasonInfo, skip, search, diagnosticsStages, genre, scheduleMode);
+      const build = () => buildCatalog(id, seasonInfo, offset, search, diagnosticsStages, genre, scheduleMode);
       const metas = diagnosticsEnabled
         ? await build()
         : await buildCatalogWithRefreshLock(cacheKey, build, cachePolicy);
-      return send({ metas: project(metas) }, 200, diagnosticsEnabled ? formatCatalogDiagnostics(performance.now() - diagnosticsStart, coldStart, diagnosticsStages, process.uptime() * 1000) : null, diagnosticsEnabled, id);
+      return { metas };
+    }
+    try {
+      if (excludeAniListIds?.size) {
+        const page = await withCatalogDeadline(async () => {
+          const matches = [];
+          let stale = false;
+          // The requested offset applies to the filtered titles, not the source pages.
+          for (let offset = 0; offset <= MAX_CATALOG_SKIP && matches.length < skip + NUVIO_PAGE_SIZE; offset += NUVIO_PAGE_SIZE) {
+            checkCatalogDeadline();
+            const source = await readPage(offset);
+            stale ||= Boolean(source.stale);
+            if (!source.metas.length) break;
+            matches.push(...source.metas.filter(meta => !excludeAniListIds.has(Number(meta.extra?.anilistId))));
+          }
+          return { metas: matches.slice(skip, skip + NUVIO_PAGE_SIZE), stale };
+        });
+        return send({ metas: project(page.metas) }, 200, {
+          "Cache-Control": "no-store", ...(page.stale && { "X-Nuvio-Catalog-Stale": "1" }),
+        }, false, id);
+      }
+      const { metas, stale } = await readPage(skip);
+      const headers = stale ? { "X-Nuvio-Catalog-Stale": "1", "Cache-Control": "no-store" }
+        : diagnosticsEnabled ? formatCatalogDiagnostics(performance.now() - diagnosticsStart, coldStart, diagnosticsStages, process.uptime() * 1000) : null;
+      return send({ metas: project(metas) }, 200, headers, diagnosticsEnabled, id);
     } catch (error) {
       console.error("[catalog] request failed", {
         id,

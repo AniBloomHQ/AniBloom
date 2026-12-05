@@ -13,9 +13,19 @@ if (setupButton && typeof setupDialog?.showModal === "function") {
     setupDialog.showModal();
     document.body.classList.add("preview-open");
   });
-  setupDialog.querySelector(".preview-close").addEventListener("click", () => setupDialog.close());
-  setupDialog.addEventListener("close", () => {
+  function finishClose() {
+    if (document.querySelector(".catalog-preview[open]")) return;
     document.body.classList.remove("preview-open");
     setupButton.focus({ preventScroll: true });
+  }
+  function closeSetup() {
+    setupDialog.close();
+    finishClose();
+  }
+  setupDialog.querySelector(".preview-close").addEventListener("click", closeSetup);
+  setupDialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    closeSetup();
   });
+  setupDialog.addEventListener("close", finishClose);
 }

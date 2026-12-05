@@ -15,14 +15,14 @@ function render(donate) {
 
 test("AniBloom homepage follows approved brand and content structure", () => {
   const html = render();
-  for (const text of ["AniBloom — Anime Discovery for Nuvio", "Discover anime.<br>Every season.", "Anime discovery catalogs, organized for Nuvio.", "Seasonal discovery", "Airing now &amp; next", "Flexible setup", "Explore catalogs", "What AniBloom is", "What AniBloom is not", "Support the addon", "Where anime blooms.", "Open Source"]) assert.ok(html.includes(text), text);
+  for (const text of ["AniBloom — Anime Discovery for Nuvio", "Discover anime.<br>Every season.", "Anime discovery catalogs, organized for Nuvio.", "Seasonal discovery", "Airing now &amp; next", "AniList catalogs", "Explore catalogs", "What AniBloom is", "What AniBloom is not", "Support the addon", "Where anime blooms.", "Open Source"]) assert.ok(html.includes(text), text);
   assert.match(html, /href="\/assets\/anibloom\.css"/);
   assert.doesNotMatch(html, /ARM mapping|identity mapping|TMDB|TVDB|IMDb/i);
 });
 
 test("homepage Open Source footer points to the canonical organization repository", () => {
   const html = render();
-  assert.match(html, /<a href="https:\/\/github\.com\/AniBloomHQ\/AniBloom" target="_blank" rel="noopener noreferrer">◉ &nbsp; Open Source<\/a>/);
+  assert.match(html, /<a href="https:\/\/github\.com\/AniBloomHQ\/AniBloom" target="_blank" rel="noopener noreferrer">Open Source<\/a>/);
   assert.doesNotMatch(html, /github\.com\/mbmelgo\/AniBloom/i);
 });
 
@@ -33,7 +33,7 @@ test("stylesheet keeps monochrome palette, responsive layout and accessibility",
 
 test("all eight standard catalogs render in one uncategorized grid with original endpoints", () => {
   const html = render();
-  const labels = [...html.matchAll(/<strong>([^<]+)<\/strong>/g)].map(([, label]) => label);
+  const labels = [...html.matchAll(/<span class="catalog-copy"><strong>([^<]+)<\/strong>/g)].map(([, label]) => label);
   assert.deepEqual(labels.slice(0, 8), [
     "Upcoming 3 days", "Previous 3 days", "Current Season", "Current Season Movies",
     "Previous Season", "Previous Season Movies", "Upcoming Season", "Upcoming Season Movies",
@@ -164,6 +164,7 @@ test("homepage offers profile setup and explains how to enable the ninth catalog
   const html = render();
   assert.doesNotMatch(html, /id="artwork-provider"/);
   assert.match(html, /class="setup-choice" href="\/configure"/);
+  assert.match(html, /Choose and reorder catalogs, then preview what your manifest will include/);
   assert.doesNotMatch(html, /id="title-preference"|PostersPlus/);
   assert.match(html, /Settings → Home/);
   assert.doesNotMatch(html, /id="extended-catalogs"/);

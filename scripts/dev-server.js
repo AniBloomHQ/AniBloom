@@ -15,6 +15,13 @@ import { createHostedProfileStore, createLocalProfileStore } from "../lib/addon-
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const port = Number(process.env.PORT || 3000);
+// Codex's in-app browser inserts these exact styles for the comment overlay and cursor.
+// Use hashes so the preview can keep blocking other inline styles.
+const codexAnnotationStyleHashes = [
+  "sha256-62lPaUtpvg47KrxPOXYc0Ki8fkE6PNsbY5I9DpyEwZ4=",
+  "sha256-6ddE/BE/E7OfXOyznfBSKxo7Dfm3OMuxy0O5a2y6TqI=",
+  "sha256-OUoShR0c3lqWNHEaHdorwfYnp/0EJHI/7QhTEUtan9w=",
+].join(" ");
 const mimeTypes = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
@@ -80,7 +87,7 @@ async function servePrivacyPage(response) {
 export function createPreviewServer({
   profileOrigin = process.env.ANIBLOOM_PUBLIC_ORIGIN ? BASE_URL : `http://localhost:${port}`,
   profileStore = createLocalProfileStore(resolve(root, process.env.ANIBLOOM_LOCAL_PROFILE_DIR || ".cache/addon-profiles")),
-  profileStyleHashes = "",
+  profileStyleHashes = codexAnnotationStyleHashes,
 } = {}) {
   const profileHandler = createAddonProfileHandler({ store: profileStore, origin: profileOrigin });
   const hashes = profileStyleHashes.trim().split(/\s+/).filter(Boolean);
@@ -93,7 +100,7 @@ export function createPreviewServer({
   if (url.pathname.startsWith("/assets/") && await serveAsset(url.pathname, response)) return;
   if (url.pathname === "/privacy.html" && await servePrivacyPage(response)) return;
 
-  const req = { method: request.method, url: url.toString(), query: Object.fromEntries(url.searchParams) };
+  const req = { method: request.method, url: url.toString(), query: Object.fromEntries(url.searchParams), headers: request.headers };
   const res = responseAdapter(response);
   try {
     if (matchProfileRoute(url)) {
@@ -103,6 +110,8 @@ export function createPreviewServer({
       headers.set("x-forwarded-for", request.socket.remoteAddress || "");
       const result = await profileHandler(new Request(url, { method, headers, ...body }));
       const profileHeaders = Object.fromEntries(result.headers);
+      const cookies = result.headers.getSetCookie();
+      if (cookies.length) profileHeaders["set-cookie"] = cookies;
       if (profileStylePolicy && profileHeaders["content-security-policy"]
         && url.origin === profileOrigin && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
         && ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.socket.remoteAddress)) {
@@ -114,7 +123,7 @@ export function createPreviewServer({
     }
     if (url.pathname === "/") {
       const { default: home } = await import(`../api/home-selector.js?preview=${Date.now()}`);
-      return home(req, res);
+      return await home(req, res, { profileStore });
     }
     if (/^\/(?:(?:romaji|native)\/)?(?:extended\/)?(?:ranked\/)?(?:(?:betterposters|postersplus)\/)?manifest\.json$/.test(url.pathname)) return manifest(req, res);
     if (url.pathname === "/version") return res.json({ version: ADDON_VERSION });
