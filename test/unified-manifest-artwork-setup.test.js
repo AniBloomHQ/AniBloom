@@ -142,7 +142,7 @@ test("homepage shows nine catalogs and setup choices for the default install and
   assert.match(html, /id="install-heading">Get started<\/h2>/);
   assert.match(html, /class="setup-choice" href="nuvio:\/\/anibloom\.vercel\.app\/manifest\.json"/);
   assert.match(html, /href="https:\/\/anibloom\.vercel\.app\/manifest\.json">Open manifest URL for manual setup/);
-  assert.match(html, /class="setup-choice" href="\/configure"/);
+  assert.equal((html.match(/class="setup-choice"/g) || []).length, 2);
   assert.match(html, /class="setup-choice" href="\/login"/);
   assert.match(html, /extra requests/i);
   assert.doesNotMatch(html, /id="artwork-provider"/);

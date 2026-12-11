@@ -29,3 +29,34 @@ if (setupButton && typeof setupDialog?.showModal === "function") {
   });
   setupDialog.addEventListener("close", finishClose);
 }
+
+const exploreTabs = [...document.querySelectorAll("[data-explore-tab]")];
+const explorePanels = [...document.querySelectorAll("[data-explore-panel]")];
+if (exploreTabs.length) {
+  function selectExploreTab(tab) {
+    for (const candidate of exploreTabs) {
+      const selected = candidate === tab;
+      candidate.setAttribute("aria-selected", String(selected));
+      candidate.tabIndex = selected ? 0 : -1;
+    }
+    for (const panel of explorePanels) panel.hidden = panel.dataset.explorePanel !== tab.dataset.exploreTab;
+  }
+  for (const tab of exploreTabs) {
+    tab.addEventListener("click", () => selectExploreTab(tab));
+    tab.addEventListener("keydown", event => {
+      const index = exploreTabs.indexOf(tab);
+      let next;
+      if (event.key === "ArrowRight") next = exploreTabs[(index + 1) % exploreTabs.length];
+      if (event.key === "ArrowLeft") next = exploreTabs[(index + exploreTabs.length - 1) % exploreTabs.length];
+      if (event.key === "Home") next = exploreTabs[0];
+      if (event.key === "End") next = exploreTabs[exploreTabs.length - 1];
+      if (!next) return;
+      event.preventDefault();
+      next.focus();
+      selectExploreTab(next);
+    });
+  }
+  for (const panel of explorePanels) panel.setAttribute("role", "tabpanel");
+  selectExploreTab(exploreTabs[0]);
+  document.querySelector(".catalog-explore-tabs").hidden = false;
+}

@@ -116,7 +116,7 @@ test("homepage links to profile setup and keeps the default installation link", 
   const {default: home} = await import("../api/home-selector.js");
   let html = "";
   home({}, {status() {return this;}, setHeader() {}, send(s) {html=s;}});
-  assert.match(html, /href="\/configure"/);
+  assert.match(html, /class="setup-choice" href="\/login"/);
   assert.doesNotMatch(html, /id="title-preference"/);
   assert.match(html, /class="setup-choice" href="nuvio:\/\/anibloom\.vercel\.app\/manifest\.json"/);
   assert.doesNotMatch(html, /localStorage|document\.cookie/);

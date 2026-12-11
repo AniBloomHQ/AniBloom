@@ -11,6 +11,7 @@ import { BASE_URL } from "../api/config.js";
 function browserAssertions() {
   return `<script>
 const catalogRequests=[];
+const retryAfterSeconds=1;
 let scenario="success";
 const originalFetch=window.fetch.bind(window);
 window.fetch=async(input,options)=>{
@@ -19,14 +20,17 @@ window.fetch=async(input,options)=>{
   catalogRequests.push({url,signal:options?.signal});
   if(scenario==="pending")return new Promise((resolve,reject)=>options.signal.addEventListener("abort",()=>reject(new DOMException("Aborted","AbortError")),{once:true}));
   if(scenario==="error")return new Response("Unavailable",{status:503});
-  if(scenario==="limited")return new Response("Wait",{status:429,headers:{"Retry-After":"1"}});
+  if(scenario==="limited"){
+    await new Promise(resolve=>setTimeout(resolve,5));
+    return new Response("Wait",{status:429,headers:{"Retry-After":String(retryAfterSeconds)}});
+  }
   const metas=scenario==="empty"?[]:Array.from({length:15},(_,i)=>({id:"anilist:"+(i+1),name:i===0?"<img src=x onerror=alert(1)>":"Preview anime "+i,releaseInfo:"2026",poster:"javascript:alert(1)"}));
   return Response.json(scenario==="invalid"?{error:"Invalid"}:{metas});
 };
 window.addEventListener("load",async()=>{
   const errors=[], notes={};
   function check(value,message){if(!value)errors.push(message);}
-  async function until(predicate){for(let i=0;i<100;i++){if(predicate())return;await new Promise(resolve=>setTimeout(resolve,10));}throw new Error("Timed out waiting for browser state");}
+  async function until(predicate){for(let i=0;i<100;i++){if(predicate())return;await new Promise(resolve=>setTimeout(resolve,10));}throw new Error("Timed out in "+scenario+" waiting for "+predicate.toString());}
   try {
     const cards=Array.from(document.querySelectorAll("a.catalog-card"));
     check(cards.length===9,"Expected 9 homepage catalog cards");
@@ -47,14 +51,13 @@ window.addEventListener("load",async()=>{
     const expected=${JSON.stringify(BASE_URL)}+"/manifest.json";
     const installUrl=expected.startsWith("https://") ? expected.replace(/^https:/,"nuvio:") : "nuvio://anibloom.vercel.app/manifest.json";
     check(!setupButton.hidden && document.querySelector(".setup-fallback").hidden,"Setup enhancement was not applied");
-    check(setupChoices.length===3,"Expected three setup options");
+    check(setupChoices.length===2,"Expected two setup options");
     check(setupChoices[0]?.href===installUrl,"Default install URL incorrect");
     check(setupChoices[0]?.querySelector(".setup-choice-title")?.textContent==="Install default manifest","Default install label incorrect");
     check(document.querySelector('.setup-fallback a[href^="nuvio:"]')?.href===installUrl,"Install should work without JavaScript");
-    check(document.querySelector(".setup-fallback a:last-child")?.href===expected,"No-script manual manifest URL incorrect");
-    check(setupDialog.querySelector(".setup-manual a")?.href===expected,"Manual setup should use the current origin");
-    check(setupChoices[1]?.getAttribute("href")==="/configure","Profile setup URL incorrect");
-    check(setupChoices[2]?.getAttribute("href")==="/login","Sign-in URL incorrect");
+    check(document.querySelector(".setup-manual a")?.href===expected,"Manual manifest URL incorrect");
+    check(setupDialog.querySelectorAll("a").length===2,"Unexpected additional setup option");
+    check(setupChoices[1]?.getAttribute("href")==="/login","Sign-in URL incorrect");
     check(document.querySelector('.setup-sign-in a[href="/login"]'),"Missing sign-in shortcut");
     const grid=document.querySelector(".catalog-grid");
     const columns=getComputedStyle(grid).gridTemplateColumns.trim().split(/\\s+/).filter(Boolean);
@@ -108,7 +111,9 @@ window.addEventListener("load",async()=>{
     scenario="invalid";cards[3].click();await until(()=>!retry.hidden);await close();
     scenario="limited";cards[4].click();await until(()=>!retry.hidden);
     check(retry.disabled,"Retry-After must prevent immediate retry");
-    await until(()=>!retry.disabled);await close();
+    await new Promise(resolve=>setTimeout(resolve,retryAfterSeconds*1000));
+    check(!retry.disabled,"Retry must be available after Retry-After expires");
+    await close();
     scenario="pending";cards[5].click();await close();
     check(catalogRequests.at(-1).signal.aborted,"Closing must cancel an unfinished request");
     check(document.documentElement.scrollWidth<=window.innerWidth,"Homepage must not overflow horizontally");

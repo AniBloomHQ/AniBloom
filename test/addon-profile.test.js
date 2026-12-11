@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,6 +43,58 @@ async function createProfile(handler, settings = initial) {
   return { configurePath: path, manifestPath: path.replace("/configure", "/manifest.json"), cookie: cookie.split(";")[0], id: path.split("/")[1] };
 }
 
+test("protecting a profile creates a usable login before choosing catalogs", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "anibloom-protect-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = createLocalProfileStore(directory);
+  const handler = createAddonProfileHandler({ origin, store });
+  const loginPage = await (await handler(request("/login"))).text();
+  assert.match(loginPage, />Log in<\/button>/);
+  assert.match(loginPage, /href="\/configure">Create user</);
+
+  const form = { action: "protect", password, confirmation: password };
+  const gate = await handler(request("/configure?step=6"));
+  const firstPage = await gate.text();
+  assert.match(firstPage, /Step 1 of 7/);
+  assert.doesNotMatch(firstPage, /data-profile-wizard|name="catalog"/);
+  assert.equal((await handler(request("/configure", { form, from: "https://example.invalid" }))).status, 403);
+  const mismatch = await handler(request("/configure", { form: { ...form, confirmation: "different" } }));
+  assert.equal(mismatch.status, 400);
+  assert.deepEqual(mismatch.headers.getSetCookie(), []);
+
+  const created = await handler(request("/configure", { form }));
+  assert.equal(created.status, 303);
+  const destination = created.headers.get("location");
+  assert.match(destination, /^\/[a-f0-9-]{36}\/configure\?step=2$/);
+  const [path] = destination.split("?");
+  const id = path.split("/")[1];
+  const profile = await store.get(id);
+  assert.equal(profile.setupPending, true);
+  assert.equal(profile.catalogIds.length, 9);
+  assert.doesNotMatch(JSON.stringify(profile), /test-only-passphrase/);
+
+  const login = await handler(request("/login", { form: { action: "login", profileId: id, password } }));
+  assert.equal(login.headers.get("location"), destination);
+  const cookie = login.headers.getSetCookie()[0].split(";")[0];
+  const editor = await (await handler(request(destination, { cookie }))).text();
+  assert.match(editor, /data-start-step="2" data-setup-pending/);
+  assert.ok(editor.includes(id));
+  assert.doesNotMatch(editor, /name="password"/);
+  const save = { action: "save", ...initial };
+  assert.equal((await handler(request(path, { form: save }))).status, 401);
+  assert.equal((await handler(request(path, { form: save, cookie, from: "https://example.invalid" }))).status, 403);
+  const saved = await handler(request(path, { form: save, cookie }));
+  assert.equal(saved.headers.get("location"), path + "?saved=1");
+  assert.equal((await store.get(id)).setupPending, undefined);
+  const install = await (await handler(request(path + "?saved=1", { cookie }))).text();
+  assert.match(install, /data-summary-language>Japanese</);
+  assert.match(install, /data-summary-count>2</);
+  assert.match(install, /data-copy-profile-id/);
+  const manifest = await (await handler(request(`/${id}/manifest.json`))).json();
+  assert.deepEqual(manifest.catalogs.map(row => row.id), initial.catalog);
+  assert.equal((await handler(request(path, { form: { ...save, setupPending: "true" }, cookie }))).status, 401);
+});
+
 test("custom catalog names update a shareable manifest without changing IDs or routes", async t => {
   const directory = await mkdtemp(join(tmpdir(), "anibloom-catalog-names-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -54,7 +107,7 @@ test("custom catalog names update a shareable manifest without changing IDs or r
   assert.deepEqual(catalogs.map(catalog => catalog.id), initial.catalog);
   assert.equal(catalogs[1].name, "<Now & Next>");
   assert.equal((await handler(request(`/${id}/catalog/series/current_season.json`))).status, 200);
-  const reviewPage = await (await handler(request(configurePath + "?step=5", { cookie }))).text();
+  const reviewPage = await (await handler(request(configurePath + "?step=6", { cookie }))).text();
   assert.match(reviewPage, /data-review-changes="[^"]*&lt;Now &amp; Next&gt;/);
   assert.doesNotMatch(reviewPage, /<Now & Next>|Unselected/);
 
@@ -64,7 +117,7 @@ test("custom catalog names update a shareable manifest without changing IDs or r
   for (const names of ["invalid JSON", '[["current_season",""]]', '[["current_season","one"],["current_season","two"]]']) {
     const response = await update(names);
     assert.equal(response.status, 400);
-    assert.match(await response.text(), /data-start-step="5"/);
+    assert.match(await response.text(), /data-start-step="6"/);
   }
   assert.equal((await update("[]", "")).status, 401);
   assert.equal((await update(undefined)).status, 303);
@@ -112,11 +165,12 @@ test("smart catalogs preview rules, publish Discover placement, and page the sav
   assert.deepEqual(manifest.catalogs.map(({ id, name, type, showInHome }) => ({ id, name, type, showInHome })),
     [{ id: smartId, name: "<Fantasy Movies>", type: "movie", showInHome: false }]);
   assert.deepEqual((await store.get(id)).discoverOnly, [smartId]);
-  const editor = await handler(request(configurePath + "?step=5", { cookie }));
-  assert.match(await editor.text(), /data-start-step="5"/);
+  const editor = await handler(request(configurePath + "?step=6", { cookie }));
+  assert.match(await editor.text(), /data-start-step="6"/);
   const dashboard = await handler(request(configurePath + "?dashboard=1", { cookie }));
   const dashboardHtml = await dashboard.text();
-  assert.match(dashboardHtml, /data-preview-source="smart" data-preview-name="&lt;Fantasy Movies&gt;" data-smart-rules="/);
+  assert.ok(dashboardHtml.includes(`data-lineup-catalog="${smartId}"`));
+  assert.match(dashboardHtml, /&quot;source&quot;:&quot;smart&quot;/);
   assert.match(dashboardHtml, /Movies · Smart catalog · Discover only/);
   assert.match(dashboardHtml, /Fantasy · Finished · Last 5 years · Score 80\+ · Highest rated/);
   assert.match(dashboardHtml, /data-preview-title-style="native"/);
@@ -276,15 +330,15 @@ test("saved profiles support the TV phone workflow, then Android Configure and r
 
   const setup = await handler(request("/configure"));
   assert.equal(setup.headers.get("referrer-policy"), "same-origin");
-  assert.match(await setup.text(), /Create your AniBloom profile/);
+  assert.match(await setup.text(), /Protect your profile/);
   const legacySetup = await handler(request("/native/extended/ranked/configure"));
-  assert.match(await legacySetup.text(), /Create your AniBloom profile/);
+  assert.match(await legacySetup.text(), /Protect your profile/);
   const profile = await createProfile(handler);
   const { configurePath, manifestPath, id, cookie } = profile;
   const installPage = await handler(request(configurePath + "?saved=1", { cookie }));
   const installHtml = await installPage.text();
   assert.match(installHtml, /aria-current="step"><span class="profile-step-control"><span[^>]*>7<\/span><span>Install Addon/);
-  assert.match(installHtml, /Back to home<\/a>\s*<form method="post"[^>]*>\s*<button[^>]*value="logout"/);
+  assert.match(installHtml, /aria-label="Profile navigation"[\s\S]*>Home<\/a>[\s\S]*>Configure<\/a>[\s\S]*>Profile<\/a>[\s\S]*value="logout"/);
   for (const step of [1, 2, 3, 4, 5, 6]) {
     const stepPath = configurePath + "?step=" + step;
     assert.ok(installHtml.includes(`href="${stepPath}"`));
@@ -296,7 +350,7 @@ test("saved profiles support the TV phone workflow, then Android Configure and r
   assert.match(lockedHtml, /Sign in to edit your profile/);
   assert.doesNotMatch(lockedHtml, /value="logout"/);
   const skippedSave = await handler(request(configurePath + "?step=7", { cookie }));
-  assert.match(await skippedSave.text(), /data-start-step="1"/);
+  assert.match(await skippedSave.text(), /data-start-step="2"/);
   assert.ok(installHtml.includes(`href="nuvio://anibloom.example/${id}/manifest.json">Install in Nuvio</a>`));
   assert.ok(installHtml.includes(`value="https://anibloom.example/${id}/manifest.json"`));
   const catalogPath = `/${id}/catalog/series/current_season/skip=50&search=Attack&genre=Action.json`;
@@ -528,8 +582,8 @@ test("AniList connects the signed-in owner's account and publishes only selected
   assert.equal(save.status, 303);
   const installHtml = await (await handler(request(save.headers.get("location"), { cookie }))).text();
   assert.doesNotMatch(installHtml, /Manage AniList catalogs/);
-  assert.match(installHtml, /href="[^"]+\?step=4"[^>]*><span[^>]*>4<\/span><span>Integrate AniList<\/span>/);
-  const aniListStep = await handler(request(configurePath + "?step=4", { cookie }));
+  assert.match(installHtml, /href="[^"]+\?step=5"[^>]*><span[^>]*>5<\/span><span>Integrate AniList<\/span>/);
+  const aniListStep = await handler(request(configurePath + "?step=5", { cookie }));
   assert.equal(aniListStep.status, 200);
   const stepHtml = await aniListStep.text();
   assert.match(stepHtml, /name="anilistCatalog" value="anilist_status_current" checked/);
@@ -545,12 +599,12 @@ test("AniList connects the signed-in owner's account and publishes only selected
   ]);
   const aniListCatalogs = manifest.catalogs.slice(-2).map(({ id, name, type }) => ({ id, name, type }));
   assert.deepEqual(refreshedLists.lists[0].catalogs, aniListCatalogs);
-  const reviewPage = await handler(request(configurePath + "?step=5", { cookie }));
+  const reviewPage = await handler(request(configurePath + "?step=6", { cookie }));
   const reviewHtml = await reviewPage.text();
   const savedCatalogs = reviewHtml.match(/data-saved-anilist="([^"]+)"/)[1].replaceAll("&quot;", '"');
   assert.deepEqual(JSON.parse(savedCatalogs), aniListCatalogs);
   assert.doesNotMatch(reviewHtml, /My custom list/);
-  assert.doesNotMatch(await (await handler(request(configurePath + "?step=5"))).text(), /Watching now/);
+  assert.doesNotMatch(await (await handler(request(configurePath + "?step=6"))).text(), /Watching now/);
   assert.doesNotMatch(JSON.stringify(manifest), /PrivateOwner|My custom list|test-owner-token/);
   assert.equal((await handler(request(`/${id}/catalog/series/${customId}.json`))).status, 404);
   assert.equal((await handler(request(`/${id}/catalog/series/${customId}_series.json`))).status, 404);
@@ -579,7 +633,8 @@ test("AniList connects the signed-in owner's account and publishes only selected
   const savedDashboard = await handler(request(configurePath + "?dashboard=1", { cookie }));
   const savedDashboardHtml = await savedDashboard.text();
   assert.match(savedDashboardHtml, /data-preview-hide-completed/);
-  assert.match(savedDashboardHtml, /data-preview-catalog="anilist_status_current_series"\s+data-preview-source="anilist"/);
+  assert.match(savedDashboardHtml, /data-lineup-catalog="anilist_status_current_series"/);
+  assert.match(savedDashboardHtml, /&quot;source&quot;:&quot;anilist&quot;/);
   assert.match(savedDashboardHtml, /Built-in catalogs hide titles you marked completed/);
   assert.doesNotMatch(savedDashboardHtml, /test-owner-token|My custom list/);
   const filtered = await handler(request(`/${id}/catalog/series/current_season.json`));
@@ -640,7 +695,7 @@ test("AniList connects the signed-in owner's account and publishes only selected
   assert.equal((await handler(request(privatePath))).status, 404);
 });
 
-test("profile setup connects AniList before saving and keeps the wizard choices across authorization", async t => {
+test("an in-flight pre-profile AniList setup keeps its selections across authorization", async t => {
   const directory = await mkdtemp(join(tmpdir(), "anibloom-anilist-draft-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const store = createLocalProfileStore(directory);
@@ -663,17 +718,20 @@ test("profile setup connects AniList before saving and keeps the wizard choices 
     },
   });
   const handler = createAddonProfileHandler({ origin, store, aniList });
-  const setup = await handler(request("/configure?step=4"));
-  assert.match(await setup.text(), /name="setupAniList" value="connect" formnovalidate>Connect AniList/);
+  const setup = await handler(request("/configure?step=5"));
+  assert.match(await setup.text(), /name="action" value="protect"/);
 
-  const started = await handler(request("/configure", {
-    form: { action: "create", setupAniList: "connect", ...initial, password: "never store this password",
-      catalogOrder: ["anilist_status_planning_movie", ...initial.catalog].join(",") },
+  const blocked = await handler(request("/configure", {
+    form: { action: "create", setupAniList: "connect", ...initial },
   }));
-  assert.equal(started.status, 200);
-  const authorizePage = await started.text();
-  const authorize = new URL(authorizePage.match(/href="(https:\/\/anilist\.co\/api\/v2\/oauth\/authorize\?[^\"]+)" data-anilist-authorize/)[1].replaceAll("&amp;", "&"));
-  const [startCookie, draftCookie] = started.headers.getSetCookie();
+  assert.equal(blocked.status, 401);
+  assert.deepEqual(blocked.headers.getSetCookie(), []);
+
+  const startLegacyDraft = () => aniList.startSetup(randomUUID(), {
+    titleStyle: initial.titleStyle, catalogIds: initial.catalog, catalogOrder: initial.catalog,
+  });
+  const { cookie: startCookie, draftCookie, location } = startLegacyDraft();
+  const authorize = new URL(location);
   const cookieValue = cookie => cookie.split(";")[0];
   assert.match(draftCookie, /Path=\/configure; Max-Age=1800; HttpOnly; SameSite=Lax; Secure/);
   const draft = aniList.readSetup(request("/configure", { cookie: cookieValue(draftCookie) }));
@@ -687,7 +745,7 @@ test("profile setup connects AniList before saving and keeps the wizard choices 
   const params = new URLSearchParams({ code: "draft-test-code", state: authorize.searchParams.get("state") });
   const callback = await handler(request("/anilist/callback?" + params, { cookie: cookieValue(startCookie) }));
   const finishPath = callback.headers.get("location");
-  assert.equal(finishPath, "/configure?step=4&anilist=finish");
+  assert.equal(finishPath, "/configure?step=5&anilist=finish");
   const ticket = cookieValue(callback.headers.get("set-cookie"));
   const rejected = await handler(request(finishPath, { cookie: ticket }));
   assert.match(rejected.headers.get("location"), /anilist=cancelled/);
@@ -705,7 +763,7 @@ test("profile setup connects AniList before saving and keeps the wizard choices 
   assert.match(await linkedSetup.text(), /data-start-step="1"/);
   const resumed = await handler(request(connected.headers.get("location"), { cookie: cookieValue(draftCookie) }));
   const html = await resumed.text();
-  assert.match(html, /data-start-step="4"/);
+  assert.match(html, /data-start-step="5"/);
   assert.match(html, /option value="native" selected/);
   assert.match(html, /value="top_season" checked[\s\S]*value="current_season" checked/);
   assert.match(html, /Connected as <strong>Draft owner<\/strong>/);
@@ -737,7 +795,7 @@ test("profile setup connects AniList before saving and keeps the wizard choices 
   const badPassword = await handler(request("/configure", { form: { ...form, confirmation: "different" }, cookie: cookieValue(draftCookie) }));
   assert.equal(badPassword.status, 400);
   const badPasswordHtml = await badPassword.text();
-  assert.match(badPasswordHtml, /data-start-step="6"/);
+  assert.match(badPasswordHtml, /data-start-step="1"/);
   assert.match(badPasswordHtml, /value="anilist_status_current" checked/);
   assert.equal(await store.get(draft.id), null);
 
@@ -758,8 +816,7 @@ test("profile setup connects AniList before saving and keeps the wizard choices 
   const duplicate = await handler(request("/configure", { form, cookie: cookieValue(draftCookie) }));
   assert.equal(duplicate.status, 409);
 
-  const secondSetup = await handler(request("/configure", { form: { action: "create", setupAniList: "connect", ...initial } }));
-  const secondCookie = cookieValue(secondSetup.headers.getSetCookie()[1]);
+  const secondCookie = cookieValue(startLegacyDraft().draftCookie);
   const secondDraft = aniList.readSetup(request("/configure", { cookie: secondCookie }));
   await store.putAniListDraft(secondDraft.id, pending, 60);
   const resetForm = { action: "create", setupAniList: "start-fresh" };
@@ -782,10 +839,9 @@ test("setup previews work before a profile exists and use the chosen title style
   const handler = createAddonProfileHandler({ origin, servePreview: preview.fetch });
 
   const setup = await handler(request("/configure"));
-  assert.match(setup.headers.get("Content-Security-Policy"), /img-src 'self' https:/);
   const html = await setup.text();
-  assert.equal((html.match(/data-preview-catalog=/g) || []).length, 9);
-  assert.match(html, /data-preview-configuration="\/configure"/);
+  assert.doesNotMatch(html, /data-preview-catalog=/);
+  assert.match(html, /name="action" value="protect"/);
 
   const sample = await handler(request("/configure?preview=current_season"));
   assert.equal(sample.status, 200);
@@ -818,7 +874,7 @@ test("saved profile previews are private, allow unchecked catalogs and reflect t
   const samplePath = configurePath + "?preview=previous_season_movies";
 
   const setup = await handler(request("/configure"));
-  assert.match(await setup.text(), /<option value="native">Japanese<\/option>/);
+  assert.match(await setup.text(), /Protect your profile/);
   const signedOut = await handler(request(configurePath));
   assert.doesNotMatch(await signedOut.text(), /data-preview-catalog/);
   assert.equal((await handler(request(samplePath))).status, 401);
@@ -897,6 +953,8 @@ test("standalone sign-in opens the existing profile after UUID and password veri
   const home = await homeResponse(homeCookie);
   assert.ok(home.includes(`Signed in. <a href="${dashboardPath}">View profile</a>`));
   assert.ok(home.includes(`class="setup-choice" href="${dashboardPath}"`));
+  assert.ok(home.includes(`href="${configurePath}?step=4">Create a smart catalog`));
+  assert.ok(home.includes(`href="${configurePath}?step=5">Manage AniList lists`));
   assert.doesNotMatch(home, /href="\/login"|Configure a profile/);
   const tamperedCookie = homeCookie.slice(0, -1) + (homeCookie.endsWith("0") ? "1" : "0");
   assert.match(await homeResponse(tamperedCookie), /Already have a profile\?/);
@@ -909,11 +967,14 @@ test("standalone sign-in opens the existing profile after UUID and password veri
   const dashboardHtml = await dashboard.text();
   assert.match(dashboardHtml, /Your AniBloom profile/);
   assert.match(dashboardHtml, /Saved lineup/);
-  assert.ok(dashboardHtml.includes(`href="${configurePath}?step=1">Edit profile`));
+  assert.match(dashboardHtml, /class="profile-home-link profile-coffee-link" href="https:\/\/buymeacoffee\.com\/mark475" target="_blank" rel="noopener noreferrer">Buy me a coffee/);
+  assert.ok(dashboardHtml.includes(`href="${configurePath}?step=2">Edit profile`));
   assert.ok(dashboardHtml.includes(`href="${configurePath}?install=1">Install addon`));
   assert.doesNotMatch(dashboardHtml, /data-profile-wizard|Edit catalogs|Manage AniList|data-anilist-refresh|data-move/);
-  assert.match(dashboardHtml, /data-preview-catalog="current_season"\s+data-preview-source="builtin"/);
-  assert.match(dashboardHtml, /data-open-lineup [^>]*>Preview lineup/);
+  assert.match(dashboardHtml, /data-lineup-catalog="current_season"/);
+  assert.match(dashboardHtml, /role="tablist" aria-label="Catalog type"/);
+  assert.match(dashboardHtml, /data-lineup-type="movie">Movies<\/button>/);
+  assert.doesNotMatch(dashboardHtml, /data-open-lineup/);
   assert.match(dashboardHtml, /data-lineup-catalogs="/);
   assert.match(dashboard.headers.get("content-security-policy"), /img-src 'self' https:/);
   const editor = await handler(request(configurePath + "?step=1", { cookie: cookies }));
@@ -984,21 +1045,22 @@ test("legacy Romaji profiles use English and invalid wizard submissions return t
   const editorHtml = await editor.text();
   assert.match(editorHtml, /<option value="english" selected>English<\/option>/);
   assert.doesNotMatch(editorHtml, /<option value="romaji"/);
-  assert.match(editorHtml, /id="profile-step-2"[^>]*>Select Built-in Catalogs/);
-  assert.match(editorHtml, /id="profile-step-3"[^>]*>Create Smart Catalogs/);
-  assert.match(editorHtml, /id="profile-step-4"[^>]*>Connect your AniList profile/);
-  assert.match(editorHtml, /id="profile-step-5"[^>]*>Review catalogs/);
-  assert.match(editorHtml, /id="profile-step-6"[^>]*>Confirm your changes/);
-  assert.match(editorHtml, /<button [^>]*aria-haspopup="dialog" aria-controls="profile-lineup"[^>]*>Preview lineup/);
-  assert.match(editorHtml, /<dialog [^>]*id="profile-lineup"[^>]*aria-labelledby="profile-lineup-heading"/);
+  assert.match(editorHtml, /id="profile-step-3"[^>]*>Select Built-in Catalogs/);
+  assert.match(editorHtml, /id="profile-step-4"[^>]*>Create Smart Catalogs/);
+  assert.match(editorHtml, /id="profile-step-5"[^>]*>Connect your AniList profile/);
+  assert.match(editorHtml, /id="profile-step-6"[^>]*>Review catalogs/);
+  assert.match(editorHtml, /Confirm with your password/);
+  assert.match(editorHtml, /role="tablist" aria-label="Catalog type"/);
+  assert.match(editorHtml, /class="profile-lineup" data-profile-lineup/);
+  assert.doesNotMatch(editorHtml, /<dialog [^>]*id="profile-lineup"/);
   assert.doesNotMatch(editorHtml, /Install saved profile/);
-  assert.match(editorHtml, /Back to home<\/a>\s*<form method="post"[^>]*>\s*<button[^>]*value="logout" type="submit">Sign out/);
+  assert.match(editorHtml, /aria-label="Profile navigation"[\s\S]*aria-current="page">Configure<\/a>[\s\S]*value="logout" type="submit">Sign out/);
   assert.equal((await store.get(id)).titleStyle, "romaji");
 
   for (const [fields, step] of [
-    [{ titleStyle: "romaji" }, 1],
-    [{ catalog: [] }, 3],
-    [{ confirmation: "a different password" }, 6],
+    [{ titleStyle: "romaji" }, 2],
+    [{ catalog: [] }, 4],
+    [{ confirmation: "a different password" }, 1],
   ]) {
     const failed = await handler(request("/configure", {
       form: { action: "create", ...initial, password, confirmation: password, ...fields },

@@ -15,7 +15,7 @@ function render(donate) {
 
 test("AniBloom homepage follows approved brand and content structure", () => {
   const html = render();
-  for (const text of ["AniBloom — Anime Discovery for Nuvio", "Discover anime.<br>Every season.", "Anime discovery catalogs, organized for Nuvio.", "Seasonal discovery", "Airing now &amp; next", "AniList catalogs", "Explore catalogs", "What AniBloom is", "What AniBloom is not", "Support the addon", "Where anime blooms.", "Open Source"]) assert.ok(html.includes(text), text);
+  for (const text of ["AniBloom — Anime Discovery for Nuvio", "Discover anime.<br>Every season.", "Anime discovery catalogs, organized for Nuvio.", "Seasonal discovery", "Airing now &amp; next", "AniList catalogs", "Saved profiles", "Smart catalogs", "Inline previews", "English-subbed", "Discover only", "Explore catalogs", "What AniBloom is", "What AniBloom is not", "Support the addon", "Where anime blooms.", "Open Source"]) assert.ok(html.includes(text), text);
   assert.match(html, /href="\/assets\/anibloom\.css"/);
   assert.doesNotMatch(html, /ARM mapping|identity mapping|TMDB|TVDB|IMDb/i);
 });
@@ -72,7 +72,7 @@ test("previous three days and airing now icons use complete in-bounds SVG paths"
 test("default manifest and profile setup links stay available without JavaScript", () => {
   const html = render();
   assert.match(html, /class="setup-fallback"><a href="nuvio:\/\/anibloom\.vercel\.app\/manifest\.json">Install default manifest/);
-  assert.match(html, /class="setup-fallback">.*href="\/configure".*href="https:\/\/anibloom\.vercel\.app\/manifest\.json"/);
+  assert.match(html, /class="setup-fallback">.*href="\/login"/);
 });
 
 test("support CTA uses DONATION_URL when configured and the canonical fallback otherwise", async () => {
@@ -163,10 +163,15 @@ test("About contains only identity details and support, without a duplicate inst
 test("homepage offers profile setup and explains how to enable the ninth catalog", () => {
   const html = render();
   assert.doesNotMatch(html, /id="artwork-provider"/);
-  assert.match(html, /class="setup-choice" href="\/configure"/);
-  assert.match(html, /Choose and reorder catalogs, then preview what your manifest will include/);
+  assert.match(html, /class="setup-choice" href="\/login"/);
+  assert.match(html, /Log in to your profile or create a user/);
   assert.doesNotMatch(html, /id="title-preference"|PostersPlus/);
   assert.match(html, /Settings → Home/);
+  assert.match(html, /role="tablist" aria-label="Explore catalog sources"/);
+  assert.match(html, /data-explore-tab="smart">Smart catalogs/);
+  assert.match(html, /data-explore-tab="anilist">AniList lists/);
+  assert.match(html, /href="\/configure">Create a profile for smart catalogs/);
+  assert.match(html, /href="\/configure">Create a profile to connect AniList/);
   assert.doesNotMatch(html, /id="extended-catalogs"/);
   assert.doesNotMatch(html, /id="ranked-catalogs"/);
 });
