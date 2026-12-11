@@ -66,17 +66,17 @@ function setupSection(manifest, profileId) {
   const options = [
     [install, "Install default manifest", instanceInstall ? "English titles and all nine catalogs." : "English titles and all nine catalogs from the public AniBloom add-on."],
     profilePath ? [profilePath, "View profile", "See your saved catalogs, AniList connection, and install options."]
-      : ["/configure", "Configure a profile", "Choose and reorder catalogs, then preview what your manifest will include."],
+      : ["/login", "Sign in", "Log in to your profile or create a user to choose your catalogs."],
   ];
-  if (!profilePath) options.push(["/login", "Sign in", "Open an existing profile with its UUID and password."]);
   return `<section class="install-guide" id="install" aria-labelledby="install-heading"><div class="container">
     <div class="install-options setup-panel">
       <h2 id="install-heading">Get started</h2>
-      <p>Install the default catalogs or create a profile with English or Japanese titles.</p>
+      <p>Install all nine built-in catalogs, or create a protected profile with your title language, smart catalogs and AniList lists.</p>
       <button class="setup-start" id="start-setup" type="button" aria-haspopup="dialog" aria-controls="setup-dialog" hidden><span aria-hidden="true">▷</span> Start setup</button>
-      <p class="setup-fallback"><a href="${install}">Install default manifest</a> or <a href="${profilePath ?? "/configure"}">${profilePath ? "view your profile" : "configure a profile"}</a>. <a href="${manifest}">${manualLabel}</a>.</p>
+      <p class="setup-fallback"><a href="${install}">Install default manifest</a> or <a href="${profilePath ?? "/login"}">${profilePath ? "view your profile" : "sign in"}</a>.</p>
       <p class="setup-sign-in">${profilePath ? `Signed in. <a href="${profilePath}">View profile</a>.`
         : 'Already have a profile? <a href="/login">Sign in</a>.'}</p>
+      <p class="setup-manual"><a class="guide-install-link" href="${manifest}">${manualLabel}</a></p>
     </div>
     <dialog class="catalog-preview setup-dialog" id="setup-dialog" aria-labelledby="setup-heading">
       <div class="preview-header"><h2 id="setup-heading">Set up AniBloom</h2><button class="preview-close" type="button" aria-label="Close setup" autofocus>×</button></div>
@@ -89,8 +89,62 @@ function setupSection(manifest, profileId) {
           <span class="setup-choice-arrow" aria-hidden="true">→</span>
         </a></li>`).join("")}
       </ul>
-      <p class="setup-manual"><a class="guide-install-link" href="${manifest}">${manualLabel}</a></p>
     </dialog>
+  </div></section>`;
+}
+
+function exploreSection(profileId) {
+  const configure = profileId ? `/${profileId}/configure` : "/configure";
+  const smartPath = profileId ? `${configure}?step=4` : configure;
+  const aniListPath = profileId ? `${configure}?step=5` : configure;
+  return `<section class="catalog-section section-reveal" id="catalogs"><div class="container">
+    <div class="section-heading"><h2>Explore catalogs</h2>
+      <p>Start with <strong>9 built-in catalogs</strong>, create your own with smart rules, or bring your AniList lists into Nuvio.</p>
+    </div>
+    <div class="catalog-explore-tabs" role="tablist" aria-label="Explore catalog sources" hidden>
+      ${[["builtin", "Built-in (9)"], ["smart", "Smart catalogs"], ["anilist", "AniList lists"]].map(([key, label], index) =>
+        `<button type="button" id="explore-tab-${key}" role="tab" aria-selected="${index === 0}" aria-controls="explore-panel-${key}" tabindex="${index === 0 ? 0 : -1}" data-explore-tab="${key}">${label}</button>`).join("")}
+    </div>
+    <div id="explore-panel-builtin" data-explore-panel="builtin" aria-labelledby="explore-tab-builtin">
+      <h3>Built-in catalogs</h3>
+      <p class="catalog-explore-intro">Seasonal series and movies, episode schedules and popular anime. Select a catalog to preview its titles.</p>
+      <div class="catalog-grid">${CATALOGS.map((item) => card(item)).join("")}</div>
+      <section class="optional-catalogs" aria-labelledby="optional-catalogs-heading">
+        <h3 id="optional-catalogs-heading">More included catalogs</h3>
+        <p>Top Anime of the Season is the ninth built-in catalog and may be hidden from Home initially. In Nuvio Web, use Settings → Home. On supported TV and mobile clients, open Catalog Customization to enable or reorder it. A newly enabled ranking row may generate extra requests.</p>
+        <div class="catalog-grid optional-catalog-grid">${ADDITIONAL_CATALOGS.map((item) => card(item, { optional: true })).join("")}</div>
+      </section>
+    </div>
+    <div id="explore-panel-smart" data-explore-panel="smart" aria-labelledby="explore-tab-smart">
+      <div class="catalog-explore-detail">
+        <div>
+          <h3>Build catalogs around what you like</h3>
+          <p>Create up to six smart catalogs in your profile. Matching titles update as anime meet your rules.</p>
+          <ul><li>Choose series or movies.</li><li>Filter by genre, release status, release window and minimum score.</li><li>Sort by popularity, rating or newest releases.</li></ul>
+          <a class="catalog-setup-link" href="${smartPath}">${profileId ? "Create a smart catalog" : "Create a profile for smart catalogs"}</a>
+        </div>
+        <div>
+          <h3>Preview and personalize</h3>
+          <p>Preview matching titles before adding a catalog. Give it a name, arrange it in your lineup and choose Home or Discover only placement in supported Nuvio clients.</p>
+          <p>On your profile and setup review, browse inline poster rows with All, Series and Movies tabs. Edit your rules later using the same manifest URL.</p>
+        </div>
+      </div>
+    </div>
+    <div id="explore-panel-anilist" data-explore-panel="anilist" aria-labelledby="explore-tab-anilist">
+      <div class="catalog-explore-detail">
+        <div>
+          <h3>Your AniList lists in Nuvio</h3>
+          <p>Connect your AniList account from your profile and choose the anime lists to include, including lists from a private account.</p>
+          <ul><li>Import status lists and custom lists.</li><li>Get separate series and movie catalogs for mixed lists.</li><li>Refresh lists and preview titles before saving.</li></ul>
+          <a class="catalog-setup-link" href="${aniListPath}">${profileId ? "Manage AniList lists" : "Create a profile to connect AniList"}</a>
+        </div>
+        <div>
+          <h3>Keep your discovery lineup personal</h3>
+          <p>Optionally hide completed anime from built-in catalogs using your AniList history. Choose which imported lists appear in your lineup.</p>
+          <p>Anyone with your saved manifest URL can see titles in the lists you include, including private entries. AniList sign-in requires configuration on the AniBloom instance you use.</p>
+        </div>
+      </div>
+    </div>
   </div></section>`;
 }
 
@@ -98,7 +152,10 @@ function featureIcon(kind) {
   const paths = {
     layers: '<path d="m24 5 18 10-18 10L6 15 24 5Z"/><path d="m6 23 18 10 18-10M6 31l18 10 18-10"/>',
     radio: '<path d="M14 10Q2 24 14 38M34 10Q46 24 34 38M20 17Q13 24 20 31M28 17Q35 24 28 31"/><circle cx="24" cy="38" r="3" fill="currentColor" stroke="none"/>',
-    bolt: '<path d="m27 3-19 24h14l-2 18 20-26H26l1-16Z" fill="currentColor" stroke="none"/>'
+    bolt: '<path d="m27 3-19 24h14l-2 18 20-26H26l1-16Z" fill="currentColor" stroke="none"/>',
+    profile: '<circle cx="24" cy="16" r="8"/><path d="M9 42v-5a15 15 0 0 1 30 0v5"/>',
+    smart: '<path d="M8 12h32M8 24h32M8 36h32"/><circle cx="18" cy="12" r="4" fill="#202327"/><circle cx="31" cy="24" r="4" fill="#202327"/><circle cx="21" cy="36" r="4" fill="#202327"/>',
+    preview: '<rect x="5" y="8" width="16" height="30" rx="3"/><rect x="27" y="8" width="16" height="30" rx="3"/><path d="M10 31h6m16 0h6"/>'
   };
   return '<svg viewBox="0 0 48 48" aria-hidden="true">' + paths[kind] + '</svg>';
 }
@@ -122,32 +179,31 @@ function renderHome(res, profileId) {
     '<!doctype html><html lang="en"><head>',
     '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
     '<meta name="color-scheme" content="dark light"><meta name="theme-color" content="#090B0D">',
-    '<meta name="description" content="Discover seasonal anime in Nuvio, build a profile with your preferred catalogs, and import selected AniList anime lists.">',
+    '<meta name="description" content="Discover anime in Nuvio with nine built-in catalogs, password-protected profiles, smart catalogs, AniList imports and inline poster previews.">',
     '<title>AniBloom — Anime Discovery for Nuvio</title><link rel="stylesheet" href="/assets/anibloom.css"><script src="/assets/anibloom-home.js" defer></script><script src="/assets/catalog-preview-dialog.js" defer></script></head><body>',
     '<a class="skip-link" href="#main-content">Skip to content</a>',
     '<header class="site-header"><div class="container header-inner">',
     '<a class="brand" href="#home" aria-label="AniBloom home"><img src="/assets/anibloom-icon.png" width="43" height="43" alt=""><span class="brand-name">AniBloom</span><span class="brand-tagline">Anime Discovery for Nuvio</span></a>',
-    '<nav class="desktop-nav" aria-label="Main navigation"><a class="active" href="#home" data-section-link="home" aria-current="location">Overview</a><a href="#catalogs" data-section-link="catalogs">Catalogs</a><a href="#about" data-section-link="about">About</a></nav>',
+    '<nav class="desktop-nav" aria-label="Main navigation"><a class="active" href="#home" data-section-link="home" aria-current="location">Overview</a><a href="#catalogs" data-section-link="catalogs">Catalogs</a><a href="#about" data-section-link="about">About</a><a class="header-coffee" href="' + donate + '" target="_blank" rel="noopener noreferrer" aria-label="Buy me a coffee" title="Buy me a coffee"><span>Buy me a coffee</span><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h12v7a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V8Z"/><path d="M16 9h2a3 3 0 0 1 0 6h-2M3 22h15M7 2v2m4-2v2"/></svg></a></nav>',
     '<a class="install-button header-install" href="#install"><span aria-hidden="true">↓</span> Add to Nuvio</a>',
-    '<details class="mobile-menu"><summary aria-label="Open navigation menu"><span class="menu-icon" aria-hidden="true"><span></span></span></summary><nav aria-label="Mobile navigation"><a class="active" href="#home" data-section-link="home" aria-current="location">Overview</a><a href="#catalogs" data-section-link="catalogs">Catalogs</a><a href="#about" data-section-link="about">About</a><a href="#install">Add to Nuvio</a></nav></details>',
+    '<details class="mobile-menu"><summary aria-label="Open navigation menu"><span class="menu-icon" aria-hidden="true"><span></span></span></summary><nav aria-label="Mobile navigation"><a class="active" href="#home" data-section-link="home" aria-current="location">Overview</a><a href="#catalogs" data-section-link="catalogs">Catalogs</a><a href="#about" data-section-link="about">About</a><a href="' + donate + '" target="_blank" rel="noopener noreferrer">Buy me a coffee</a><a href="#install">Add to Nuvio</a></nav></details>',
     '</div></header><main id="main-content">',
     '<section class="hero-section" id="home"><div class="hero-stage"><div class="container hero-grid"><div class="hero-copy">',
     '<h1>Discover anime.<br>Every season.</h1><p class="hero-lead">Anime discovery catalogs, organized for Nuvio.</p>',
-    '<p class="hero-description">Find upcoming seasons, current releases, and recently aired anime through focused catalogs built for a better Nuvio experience.</p>',
+    '<p class="hero-description">Explore seasonal anime and movies, build smart catalogs, and bring your AniList lists into a personal Nuvio lineup.</p>',
     '<div class="hero-actions"><a class="install-button" href="#install"><span aria-hidden="true">↓</span> Add to Nuvio</a><a class="outline-button" href="#catalogs">Explore catalogs →</a></div>',
     '<p class="metadata-provider-note">Catalogs only. Use a separate metadata provider in Nuvio<br>(e.g., ioametadata, Xperience, BingeCat, or other compatible providers).</p>',
     '</div></div>',
     '<div class="hero-art"><img src="/assets/anibloom-anime-hero-artwork.webp" width="1024" height="683" alt="Anime-inspired Nuvio discovery interface on a tablet and phone, framed by cherry blossoms" fetchpriority="high"></div></div>',
     '<div class="container features"><article class="feature"><span class="feature-icon">' + featureIcon("layers") + '</span><div><h2>Seasonal discovery</h2><p>Browse anime by season, including upcoming, current, and previous releases.</p></div></article>',
-    '<article class="feature"><span class="feature-icon" data-icon="radio">' + featureIcon("radio") + '</span><div><h2>Airing now &amp; next</h2><p>Follow what is airing now and what is coming up next.</p></div></article>',
-    '<article class="feature"><span class="feature-icon">' + featureIcon("bolt") + '</span><div><h2>AniList catalogs</h2><p>Connect your AniList account to add selected anime lists to Nuvio. Mixed lists get separate series and movie catalogs.</p></div></article></div></section>',
+    '<article class="feature"><span class="feature-icon" data-icon="radio">' + featureIcon("radio") + '</span><div><h2>Airing now &amp; next</h2><p>Follow the next and previous three days of episodes. Profiles can choose original broadcast or English-subbed schedules when available.</p></div></article>',
+    '<article class="feature"><span class="feature-icon">' + featureIcon("bolt") + '</span><div><h2>AniList catalogs</h2><p>Import selected anime lists, including private lists. You can also hide completed anime from your built-in catalogs.</p></div></article>',
+    '<article class="feature"><span class="feature-icon">' + featureIcon("profile") + '</span><div><h2>Saved profiles</h2><p>Protect your profile with a password, choose English or Japanese titles, and update your lineup using the same manifest URL.</p></div></article>',
+    '<article class="feature"><span class="feature-icon">' + featureIcon("smart") + '</span><div><h2>Smart catalogs</h2><p>Create up to six catalogs with rules for genre, release status, release date and score. Sort by popularity, rating or newest releases.</p></div></article>',
+    '<article class="feature"><span class="feature-icon">' + featureIcon("preview") + '</span><div><h2>Inline previews</h2><p>Browse poster rows on your profile and setup review. Filter by All, Series or Movies before installing.</p></div></article></div></section>',
     setupSection(manifest, profileId),
-    '<section class="catalog-section section-reveal" id="catalogs"><div class="container"><div class="section-heading"><h2>Explore catalogs</h2><p>AniBloom includes <strong>9 built-in catalogs</strong>. You can also connect your AniList account during <a href="#install">profile setup</a> to import your own anime lists as additional catalogs. Select any catalog below to preview its titles.</p></div>',
-    '<div class="catalog-grid">' + CATALOGS.map((item) => card(item)).join("") + '</div>',
-    '<section class="optional-catalogs" aria-labelledby="optional-catalogs-heading"><h3 id="optional-catalogs-heading">More included catalogs</h3><p>Top Anime of the Season is the ninth built-in catalog and may be hidden from Home initially. In Nuvio Web, use Settings → Home. On supported TV and mobile clients, open Catalog Customization to enable or reorder it. A newly enabled ranking row may generate extra requests.</p>',
-    '<div class="catalog-grid optional-catalog-grid">' + ADDITIONAL_CATALOGS.map((item) => card(item, { optional: true })).join("") + '</div></section>',
-    '',
-    '</div></section><section class="about-section section-reveal" id="about"><div class="container"><div class="about-grid"><div class="about-label"><span class="about-kicker">About AniBloom</span><h2>What AniBloom is</h2></div><div class="about-copy"><p>AniBloom is a catalog-only Nuvio addon for discovering anime. It organizes titles into focused catalogs for upcoming episodes, recently aired episodes, and current, previous, and upcoming seasons—including seasonal movies.</p><p>It helps you find what to watch. Nuvio and your separately installed providers handle the metadata and playback experience.</p></div><div class="about-label about-label-secondary"><h2>What AniBloom is not</h2></div><div class="about-copy"><p>AniBloom is not a streaming service, media host, or metadata provider. It does not host, store, stream, or distribute anime, and it does not provide metadata such as descriptions, artwork, or episode information.</p><p>To see detailed titles and artwork in Nuvio, use a compatible metadata provider alongside AniBloom.</p></div></div><section class="donation-section reveal-on-scroll" id="support" aria-labelledby="support-heading"><div><h2 id="support-heading">Support the addon</h2><p>Your support helps keep AniBloom maintained.</p></div><a class="button donation-button" data-support-button href="' + donate + '" target="_blank" rel="noopener noreferrer">Support development</a></section></div></section></main>',
+    exploreSection(profileId),
+    '<section class="about-section section-reveal" id="about"><div class="container"><div class="about-grid"><div class="about-label"><span class="about-kicker">About AniBloom</span><h2>What AniBloom is</h2></div><div class="about-copy"><p>AniBloom is a catalog-only Nuvio addon for discovering anime. It organizes titles into focused catalogs for upcoming episodes, recently aired episodes, and current, previous, and upcoming seasons—including seasonal movies.</p><p>It helps you find what to watch. Nuvio and your separately installed providers handle the metadata and playback experience.</p></div><div class="about-label about-label-secondary"><h2>What AniBloom is not</h2></div><div class="about-copy"><p>AniBloom is not a streaming service, media host, or metadata provider. It does not host, store, stream, or distribute anime, and it does not provide metadata such as descriptions, artwork, or episode information.</p><p>To see detailed titles and artwork in Nuvio, use a compatible metadata provider alongside AniBloom.</p></div></div><section class="donation-section reveal-on-scroll" id="support" aria-labelledby="support-heading"><div><h2 id="support-heading">Support the addon</h2><p>Your support helps keep AniBloom maintained.</p></div><a class="button donation-button" data-support-button href="' + donate + '" target="_blank" rel="noopener noreferrer">Support development</a></section></div></section></main>',
     renderSiteFooter({ showSubtitle: true }),
     renderCatalogPreviewDialog(),
     '<script>(function(){const links=Array.from(document.querySelectorAll("[data-section-link]"));const sections=links.map(link=>document.getElementById(link.dataset.sectionLink)).filter(Boolean);const header=document.querySelector(".site-header");const revealItems=Array.from(document.querySelectorAll(".feature,.catalog-card,.about-label,.about-copy,.donation-section,.section-reveal"));const setActive=id=>links.forEach(link=>{const active=link.dataset.sectionLink===id;link.classList.toggle("active",active);if(active)link.setAttribute("aria-current","location");else link.removeAttribute("aria-current");});const updateActive=()=>{header?.classList.toggle("is-floating",window.scrollY>24);const marker=Math.min(window.innerHeight*0.35,260);let current=sections[0];for(const section of sections){if(section.getBoundingClientRect().top<=marker)current=section;else break;}setActive(current.id);header?.classList.toggle("is-floating",window.scrollY>24);};const reveal = (entries, observer) => entries.forEach(entry => { if (!entry.isIntersecting) return; entry.target.classList.add("is-visible"); observer.unobserve(entry.target); });const sectionObserver=new IntersectionObserver(reveal,{threshold:.1,rootMargin:"0px 0px -18%"});const cardObserver=new IntersectionObserver(reveal,{threshold:.25,rootMargin:"0px 0px -12%"});revealItems.forEach(item=>{item.classList.add("reveal-on-scroll");if(item.classList.contains("catalog-card"))cardObserver.observe(item);else if(item.classList.contains("section-reveal"))sectionObserver.observe(item);else sectionObserver.observe(item);});links.forEach(link=>link.addEventListener("click",()=>setActive(link.dataset.sectionLink)));window.addEventListener("scroll",updateActive,{passive:true});window.addEventListener("resize",updateActive);window.addEventListener("hashchange",updateActive);updateActive();})();</script></body></html>'

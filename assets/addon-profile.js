@@ -17,7 +17,7 @@ function enableOrdering(container, status, nameForRow) {
   }
   container.addEventListener("click", event => {
     const control = event.target.closest("[data-move]");
-    if (!control) return;
+    if (!control || control.disabled) return;
     const row = control.closest("li");
     const up = control.dataset.move === "up";
     const neighbor = up ? row.previousElementSibling : row.nextElementSibling;
@@ -59,7 +59,7 @@ function enableOrdering(container, status, nameForRow) {
   }
   container.addEventListener("pointerdown", event => {
     const handle = event.target.closest("[data-catalog-drag]");
-    if (!handle || drag || event.button !== 0) return;
+    if (!handle || drag || event.button !== 0 || container.closest("[data-lineup-filtered]")) return;
     const row = handle.closest("li");
     drag = { row, index: Array.from(container.children).indexOf(row), pointer: event.pointerId, y: event.clientY };
     container.setPointerCapture(event.pointerId);
@@ -134,7 +134,8 @@ function profilePreviewUrl(path, catalog, titleStyle, hideCompleted = false) {
 }
 
 const wizard = document.querySelector("[data-profile-wizard]");
-const setupStorageKey = "anibloom:setup:v1";
+const profilePath = wizard?.getAttribute("action") ?? location.pathname;
+const setupStorageKey = profilePath === "/configure" ? "anibloom:setup:v1" : `anibloom:setup:${profilePath}`;
 const draftLifetime = 30 * 60 * 1000;
 function readDraft() {
   try {
@@ -200,7 +201,8 @@ if (wizard) {
   let currentStep = Number(wizard.dataset.startStep);
   const creating = wizard.elements.namedItem("action").value === "create";
   const draftPrompt = wizard.querySelector("[data-profile-draft]");
-  const storedDraft = creating ? readDraft() : null;
+  const keepDraft = creating || wizard.hasAttribute("data-setup-pending");
+  const storedDraft = keepDraft ? readDraft() : null;
   const builder = setupSmartBuilder(smartBuilder, smartCatalogs, {
     beforeChange: recordUndo,
     onChange(catalogs) {
@@ -245,7 +247,7 @@ if (wizard) {
   }
 
   function updateUndoButton() {
-    undo.hidden = !undoState || currentStep < 2 || currentStep > reviewStep;
+    undo.hidden = !undoState || currentStep < 3 || currentStep > reviewStep;
   }
 
   undo.addEventListener("click", () => {
@@ -278,10 +280,10 @@ if (wizard) {
   }
 
   function saveDraft(saving = false) {
-    if (!creating) return;
+    if (!keepDraft) return;
     const activeRevision = aniListRevision?.value ?? null;
     writeDraft({
-      savedAt: Date.now(), step: currentStep, wizardVersion: 2, scheduleMode: schedule.value, titleStyle: language.value, order: reviewOrder, names: [...catalogNames],
+      savedAt: Date.now(), step: currentStep, wizardVersion: 3, scheduleMode: schedule.value, titleStyle: language.value, order: reviewOrder, names: [...catalogNames],
       smartCatalogs, discoverOnly: [...discoverOnly],
       builtIn: [...list.querySelectorAll('input[name="catalog"]')].map(input => [input.value, input.checked]),
       aniListRevision: activeRevision, aniList: activeRevision
@@ -317,7 +319,7 @@ if (wizard) {
     }
     if (!fromOAuth) {
       draftPrompt.hidden = true;
-      const storedStep = draft.wizardVersion !== 2 && draft.step >= smartStep ? draft.step + 1 : draft.step;
+      const storedStep = draft.wizardVersion === 3 ? draft.step : draft.step + (draft.wizardVersion !== 2 && draft.step >= 3 ? 2 : 1);
       showStep(Math.min(storedStep, hasCatalogs() ? reviewStep : smartStep));
     }
   }
@@ -370,6 +372,11 @@ if (wizard) {
 
   function renderChanges() {
     const selected = selectedReviewCatalogs();
+    const summary = wizard.querySelector("[data-setup-summary]");
+    summary.hidden = false;
+    summary.querySelector("[data-summary-language]").textContent = language.selectedOptions[0].textContent;
+    summary.querySelector("[data-summary-count]").textContent = String(selected.length);
+    summary.querySelector("[data-summary-schedule]").textContent = schedule.selectedOptions[0].textContent;
     lineup.catalogs = selected.map(catalog => ({ ...catalog, name: catalogName(catalog), discoverOnly: discoverOnly.has(catalog.id) }));
     lineup.dispatchEvent(new Event("profile-lineup-changed"));
     if (!savedReview) return;
@@ -456,18 +463,6 @@ if (wizard) {
       content.append(handle, label);
       const actions = document.createElement("div");
       actions.className = "profile-order";
-      if (previewSupported) {
-        const preview = document.createElement("button");
-        preview.type = "button";
-        preview.className = "outline-button profile-preview-button";
-        preview.textContent = "Preview";
-        preview.dataset.previewCatalog = catalog.id;
-        if (catalog.source) preview.dataset.previewSource = catalog.source;
-        if (catalog.rules) preview.dataset.smartRules = JSON.stringify(catalog.rules);
-        preview.setAttribute("aria-haspopup", "dialog");
-        preview.setAttribute("aria-controls", "catalog-preview");
-        actions.append(preview);
-      }
       const rename = document.createElement("button");
       rename.type = "button";
       rename.className = "outline-button";
@@ -571,6 +566,9 @@ if (wizard) {
 
   function showStep(step, moveFocus = true) {
     currentStep = step;
+    if (wizard.hasAttribute("data-setup-pending")) {
+      document.querySelector(".profile-identity").hidden = step > 2;
+    }
     if (step === reviewStep) renderReview();
     for (const [index, panel] of panels.entries()) panel.hidden = index + 1 !== step;
     for (const [index, item] of progressItems.entries()) {
@@ -596,9 +594,10 @@ if (wizard) {
   }
 
   function updateSelectedCount() {
-    selectedCount.hidden = currentStep < 2 || currentStep > reviewStep;
-    if (selectedCount.hidden) return;
+    selectedCount.hidden = currentStep < 3 || currentStep > reviewStep;
     const count = selectedReviewCatalogs().length;
+    document.querySelector("[data-rail-language]").textContent = language.selectedOptions[0].textContent;
+    document.querySelector("[data-rail-count]").textContent = String(count);
     const text = `${count} ${count === 1 ? "catalog" : "catalogs"} selected`;
     if (selectedCount.textContent !== text) selectedCount.textContent = text;
   }
@@ -609,7 +608,7 @@ if (wizard) {
 
   function validateLanguage() {
     if (language.validity.valid) return true;
-    if (currentStep !== 1) showStep(1);
+    if (currentStep !== 2) showStep(2);
     language.reportValidity();
     return false;
   }
@@ -628,6 +627,7 @@ if (wizard) {
   }
 
   function updatePasswordValidity() {
+    if (!password) return;
     let passwordError = "";
     if (password.value && [...password.value].length < password.minLength) {
       passwordError = `Use at least ${password.minLength} characters.`;
@@ -642,7 +642,7 @@ if (wizard) {
     updatePasswordValidity();
     const languageReady = language.validity.valid;
     const catalogsReady = languageReady && hasCatalogs();
-    const passwordReady = password.validity.valid && (!confirmation || confirmation.validity.valid);
+    const passwordReady = (!password || password.validity.valid) && (!confirmation || confirmation.validity.valid);
     const available = [true, ...panels.slice(1).map((_, index) => index + 2 <= smartStep ? languageReady : catalogsReady),
       catalogsReady && passwordReady && !save.disabled];
     for (const [index, button] of progressButtons.entries()) button.disabled = !available[index];
@@ -654,7 +654,7 @@ if (wizard) {
     }
     if (event.target.name === "catalog" && event.target.checked) catalogError.hidden = true;
     updateProgressButtons();
-    if (["catalog", "anilistCatalog"].includes(event.target.name)) updateSelectedCount();
+    if (["catalog", "anilistCatalog", "titleStyle"].includes(event.target.name)) updateSelectedCount();
     if (["catalog", "titleStyle", "scheduleMode", "anilistCatalog", "hideCompleted"].includes(event.target.name)) saveDraft();
   });
   wizard.addEventListener("anilist-lists-refreshed", () => {
@@ -674,6 +674,11 @@ if (wizard) {
     } else if (step !== currentStep) {
       showStep(step);
     }
+  });
+  const reviewRail = document.querySelector(".profile-review-rail");
+  reviewRail.hidden = false;
+  document.querySelector("[data-review-lineup]").addEventListener("click", () => {
+    if (validateLanguage() && validateCatalogs()) showStep(reviewStep);
   });
   back.addEventListener("click", () => showStep(currentStep - 1));
   next.addEventListener("click", advance);
@@ -703,7 +708,9 @@ if (wizard) {
       return;
     }
     updatePasswordValidity();
-    if (!password.reportValidity() || (confirmation && !confirmation.reportValidity())) {
+    if (password && (!password.validity.valid || (confirmation && !confirmation.validity.valid))) {
+      if (creating) showStep(1);
+      if (password.reportValidity()) confirmation?.reportValidity();
       event.preventDefault();
       return;
     }
@@ -714,7 +721,7 @@ if (wizard) {
   });
   window.addEventListener("pageshow", () => {
     save.disabled = false;
-    password.disabled = false;
+    if (password) password.disabled = false;
     if (confirmation) confirmation.disabled = false;
     updateProgressButtons();
   });
@@ -726,12 +733,16 @@ if (wizard) {
   mobileStep.hidden = false;
   showStep(!hasCatalogs() && currentStep >= reviewStep ? smartStep : currentStep, false);
   if (storedDraft && draftPrompt) {
+    draftPrompt.querySelector("[data-discard-draft]")?.addEventListener("click", () => {
+      writeDraft(null);
+      draftPrompt.hidden = true;
+    });
     draftPrompt.hidden = false;
     draftPrompt.querySelector("[data-resume-setup]").addEventListener("click", () => {
       restoreDraft(storedDraft);
       updateProgressButtons();
     });
-  } else if (storedDraft && ["connected", "cancelled"].includes(new URLSearchParams(location.search).get("anilist"))) {
+  } else if (storedDraft && ["connected", "cancelled", "disconnected"].includes(new URLSearchParams(location.search).get("anilist"))) {
     restoreDraft(storedDraft, { fromOAuth: true });
     updateSelectedCount();
     updateProgressButtons();
@@ -882,6 +893,23 @@ if (aniListRefresh) {
   aniListRefresh.addEventListener("click", () => loadLists({ refresh: true }));
   wizard.addEventListener("profile-step-changed", loadListsOnEntry);
   loadListsOnEntry();
+}
+
+const copyProfileId = document.querySelector("[data-copy-profile-id]");
+if (copyProfileId) {
+  copyProfileId.hidden = false;
+  copyProfileId.addEventListener("click", async () => {
+    const input = document.getElementById("profile-uuid");
+    const status = document.querySelector("[data-profile-id-status]");
+    try {
+      await navigator.clipboard.writeText(input.value);
+      status.textContent = "Profile ID copied.";
+    } catch {
+      input.focus();
+      input.select();
+      status.textContent = "The profile ID is selected. Copy it manually.";
+    }
+  });
 }
 
 document.querySelector("[data-copy-profile]")?.addEventListener("click", async () => {

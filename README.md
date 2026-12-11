@@ -12,11 +12,23 @@
 
 **AniBloom is a catalog-only addon for Nuvio.** The default manifest includes **9 built-in catalogs** for seasonal anime and movies, episode schedules, and popularity-ranked discovery. Choose which rows to display using your Nuvio catalog controls.
 
-[Create a profile](#saved-profiles) to choose English or Japanese titles and reorder your catalogs. You can also **connect your AniList account** to import your own anime lists as additional catalogs. Preview and review the lineup before saving your personal manifest.
+[Create a profile](#saved-profiles) to choose English or Japanese titles, build smart catalogs and import your AniList lists. Browse inline poster previews, personalize your catalog rows and save them to one manifest URL.
 
 The public deployment follows the latest authorized release.
 
 [Install AniBloom](https://anibloom.vercel.app/manifest.json) · [Homepage](https://anibloom.vercel.app/) · [Support the addon](https://buymeacoffee.com/mark475) · [Releases](https://github.com/AniBloomHQ/AniBloom/releases)
+
+## Features
+
+- **Nine built-in catalogs** for upcoming and recently aired episodes, seasonal series and movies, and popular anime.
+- **Protected profiles** created before catalog setup. Sign in with your profile UUID and password, copy your profile ID, and reopen your saved dashboard.
+- **English or Japanese titles** for each profile, with original broadcast or English-subbed episode schedules when enabled on the server.
+- **Up to six smart catalogs** with genre, release status, release date and minimum score rules. Sort by popularity, rating or newest releases.
+- **AniList integration** for selected public or private anime lists, list refreshes and an optional completed-anime filter for built-in catalogs.
+- **Inline poster previews** on the dashboard and setup review, with All, Series and Movies tabs, horizontal scrolling and manual retries.
+- **Catalog personalization** with custom names, ordering, Home or Discover-only placement, and Undo during setup. Edits keep the same manifest URL.
+
+The latest navigation and inline-preview updates are available in source and the local preview, with hosted deployment on hold.
 
 ## What AniBloom is
 
@@ -76,12 +88,14 @@ https://anibloom.vercel.app/manifest.json
 ### Guided setup and website previews (development)
 
 Select **Start setup** in the homepage’s **Get started** section to install the
-default manifest, configure a profile, or sign in. If you’re already signed in,
+default manifest or sign in. The sign-in page offers **Log in** and **Create user**. If you’re already signed in,
 **View profile** opens your dashboard. On a local HTTP preview, **Install
 default manifest** opens the public HTTPS addon in Nuvio. Use **Open local manifest
 URL for manual setup** to test the local addon.
 
-Select any catalog card to open a poster-and-title preview. A preview uses a
+**Explore catalogs.** The homepage groups discovery into **Built-in (9)**, **Smart catalogs** and **AniList lists** tabs. Built-in catalogs offer public previews. The other tabs explain profile features and link to setup, or to the relevant step when signed in.
+
+**Homepage previews.** Select any built-in catalog card to open a poster-and-title preview. A preview uses a
 prepared catalog when available; otherwise it requests one AniList discovery
 page and skips provider-ID mapping. It displays up to 12 titles and reuses successful
 responses in the current page for 60 seconds.
@@ -92,7 +106,9 @@ failed or invalid images show a placeholder. Discovery previews use original
 AniList covers, so enhanced artwork in Nuvio can differ. Without JavaScript or dialog
 support, catalog links retain their original JSON destination.
 
-These homepage changes are available in local source until separately released.
+**Profile previews.** The dashboard and Review Catalogs step show poster rows inline. All, Series and Movies tabs filter the selected catalogs while preserving their saved order. Each row loads up to 12 sample titles as it approaches the viewport. Loaded samples remain available while switching tabs on the page. Failed requests offer a manual retry that respects `Retry-After`.
+
+These interface changes are included in source. Hosted deployment is on hold.
 For a local instance whose manifests should also point locally, run:
 
 ```bash
@@ -123,17 +139,21 @@ filename to test with isolated empty storage; the default cache file is retained
 
 ### Saved profiles
 
-Choose **Configure a profile** in **Start setup** or visit `/configure` to start at **Select Language**. Sign in with the UUID and password to open your read-only dashboard. It shows your saved language, AniList connection, and catalog lineup. Preview a catalog or the full lineup, or choose **Edit profile** to start at Step 1. **Back to home** keeps your session active so you can return through **View profile**. Setup and editing follow these seven steps.
+Choose **Start setup → Sign in → Create user** to begin the seven-step setup, or open `/configure` directly. Returning users can log in at `/login` with their profile UUID and password. An unfinished profile reopens setup. A finished profile opens its dashboard.
 
-1. **Select Language.** Choose English or Japanese for anime titles and catalog names. Japanese prefers the original AniList title. Existing Romaji profiles use English at the same UUID.
-2. **Select Built-in Catalogs.** Choose from the nine built-in catalogs. Start with **All 9**, **Seasonal Series**, or **Movies Only**, then adjust the selection. Use **Preview** to see sample titles in the selected language.
-3. **Create Smart Catalogs.** Build rule-based catalogs. Use **Preview** beside any saved draft row to see matches, or **Edit** to change its rules in a modal. If you already selected a built-in catalog, you can select **Next** to skip this step.
-4. **Integrate AniList.** When AniList sign-in is enabled, choose **Connect AniList** and approve access. You’ll return to Step 4 with your title language, built-in selections, and smart catalogs intact. Search by list name or turn on **Selected only** to check your picks.
-5. **Review Catalogs.** Arrange built-in, AniList, and smart catalogs in manifest order. Rename a row, remove it, or set it to **Discover only** to keep it off Home by default in supported Nuvio clients. **Undo** reverses your latest catalog edit. Select **Preview lineup** to open a modal with stacked sample poster rows, or open a single catalog’s **Preview**.
-6. **Save Profile.** Create a password for a new profile or confirm changes with the existing password. Keep it somewhere safe because there is no password recovery. Edits keep the same UUID and manifest URL.
+1. **Protect Profile.** Set and confirm a password of at least 12 characters. AniBloom creates the profile immediately and shows its UUID on the language step. Use **Copy profile ID** to keep the UUID with your password. The profile ID is also available on the dashboard and install page. Password recovery is unavailable.
+2. **Select Language.** Choose English or Japanese for anime titles and catalog names. Japanese prefers the original AniList title. Existing Romaji profiles use English at the same UUID.
+3. **Select Built-in Catalogs.** Choose from the nine built-in catalogs. Start with **All 9**, **Seasonal Series**, or **Movies Only**, then adjust the selection. Use **Preview** to see sample titles in the selected language.
+4. **Create Smart Catalogs.** Build rule-based catalogs. Use **Preview** beside any saved draft row to see matches, or **Edit** to change its rules in a modal. If you already selected a built-in catalog, you can select **Next** to skip this step.
+5. **Integrate AniList.** When AniList sign-in is enabled, choose **Connect AniList** and approve access. You’ll return to Step 5 with your title language, built-in selections, and smart catalogs intact. Search by list name or turn on **Selected only** to check your picks.
+6. **Review Catalogs.** Check the title language, catalog count, and episode schedule in the summary. Arrange built-in, AniList, and smart catalogs in manifest order. Rename a row, remove it, or set it to **Discover only** to keep it off Home by default in supported Nuvio clients. **Undo** reverses your latest catalog edit. Poster previews appear inline below each catalog. Use **All**, **Series**, or **Movies** to filter the lineup. Select **All** to reorder the complete lineup. Previews load as rows approach the viewport and keep loaded samples while you switch tabs. Each row offers a manual retry when loading fails.
 7. **Install Addon.** Choose **Check manifest** to verify that the link opens from this browser and see the catalog count. Choose **Install in Nuvio** on HTTPS or copy the `/<UUID>/manifest.json` URL for manual installation. Open the guide for Nuvio TV or Android for help installing or refreshing it. A localhost URL works only on the device running AniBloom.
 
-Click a step in the progress bar once the required fields in earlier steps are complete. On phones, **Back** and **Next** stay within reach while you scroll the wizard. If you reload while creating a profile, use **Resume setup** to recover recent choices in the same tab or **Start fresh** to clear the draft. You’ll enter your password when you’re ready to save.
+The profile dashboard shows your saved title language, episode schedule, AniList connection and catalog lineup. Use **Edit profile** to change your settings or **Install addon** to reopen your manifest link.
+
+Use **Home**, **Configure**, and **Profile** in the profile-page header to move between pages. **Buy me a coffee** opens the configured support page. On larger screens, Configure places the steps in a sidebar and shows a review panel beside the settings.
+
+Click a step in the progress navigation once the required fields in earlier steps are complete. On phones, **Back** and **Next** stay within reach while you scroll the wizard. If you reload while creating a profile, use **Resume setup** to recover recent choices in the same tab or **Start fresh** to clear the draft. Saving from Review Catalogs opens the install page. Later edits require password confirmation and keep the same manifest URL.
 
 Poster labels stay English. The public `/manifest.json` and legacy language aliases serve English titles with all nine catalogs.
 

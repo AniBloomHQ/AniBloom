@@ -18,7 +18,7 @@ import {
   readHomeProfileCookie, readProfileSession, validNewPassword, verifyHomeProfileCookie,
 } from "../lib/addon-profile-auth.js";
 import {
-  PROFILE_ANILIST_STEP, PROFILE_CATALOG_REQUIRED, PROFILE_REVIEW_STEP, PROFILE_SAVE_STEP, PROFILE_SMART_STEP, renderProfilePage,
+  PROFILE_ANILIST_STEP, PROFILE_CATALOG_REQUIRED, PROFILE_REVIEW_STEP, PROFILE_SMART_STEP, renderProfilePage,
 } from "../lib/addon-profile-page.js";
 import { createHostedProfileStore, normalizeProfileId } from "../lib/addon-profile-store.js";
 import {
@@ -118,17 +118,17 @@ function readSettings(form, defaults) {
   const settings = { titleStyle: normalizeTitlePreference(preferredStyle), catalogIds };
   if (form.has("scheduleMode")) {
     const mode = form.get("scheduleMode");
-    if (!["broadcast", "sub"].includes(mode)) return { settings, errorStep: 2, errorMessage: "Choose an episode schedule." };
+    if (!["broadcast", "sub"].includes(mode)) return { settings, errorStep: 3, errorMessage: "Choose an episode schedule." };
     settings.scheduleMode = mode;
   }
   const order = form.get("catalogOrder");
-  if (!TITLE_PREFERENCES.includes(preferredStyle)) return { settings, errorStep: 1 };
+  if (!TITLE_PREFERENCES.includes(preferredStyle)) return { settings, errorStep: 2 };
   if (form.has("smartCatalogs")) {
     const catalogs = readSmartCatalogs(form.get("smartCatalogs"));
     if (!catalogs) return { settings, errorStep: PROFILE_SMART_STEP, errorMessage: "Check the name and rules for each smart catalog." };
     settings.smartCatalogs = catalogs;
   }
-  if (catalogIds.length !== selectedIds.length) return { settings, errorStep: 2 };
+  if (catalogIds.length !== selectedIds.length) return { settings, errorStep: 3 };
   if (!catalogIds.length && !settings.smartCatalogs?.length) {
     return { settings, errorStep: PROFILE_SMART_STEP, errorMessage: PROFILE_CATALOG_REQUIRED };
   }
@@ -367,15 +367,16 @@ export function createAddonProfileHandler({
     const definitions = catalogDefinitions(now);
     const defaults = { titleStyle: "english", catalogIds: definitions.map(catalog => catalog.id) };
     const stepParam = url.searchParams.get("step");
-    const requestedStep = /^[1-9]$/.test(stepParam) && Number(stepParam) <= PROFILE_SAVE_STEP ? Number(stepParam) : null;
+    const requestedStep = /^[1-9]$/.test(stepParam) && Number(stepParam) <= PROFILE_REVIEW_STEP ? Number(stepParam) : null;
     let homeCookie;
+    let setupPending = false;
     const page = (pageMode, { settings = defaults, message, status = 200, retryAfter, loginId, step, integration,
-      aniListCatalogCount = 0, authorizeUrl, savedReview, resumeAvailable, dashboard, cookies = [] } = {}) => {
+      aniListCatalogCount = 0, authorizeUrl, savedReview, resumeAvailable, dashboard, catalogCount, cookies = [] } = {}) => {
       const response = new Response(
-        renderProfilePage({ mode: pageMode, seasonInfo: now, definitions, settings, id, origin, loginId, message,
+        renderProfilePage({ mode: pageMode, setupPending, seasonInfo: now, definitions, settings, id, origin, loginId, message,
           error: status >= 400, step, integration, subScheduleAvailable: Boolean(process.env.ANIMESCHEDULE_API_TOKEN),
           aniListAvailable: mode === "setup" ? aniListSetupAvailable : aniListAvailable,
-          aniListCatalogCount, authorizeUrl, savedReview, resumeAvailable, dashboard }),
+          aniListCatalogCount, authorizeUrl, savedReview, resumeAvailable, dashboard, catalogCount }),
         { status, headers: {
           ...PRIVATE_HEADERS,
           // Browsers suppress the Origin header on form posts from no-referrer pages.
@@ -471,7 +472,7 @@ export function createAddonProfileHandler({
       if (request.method === "GET" && url.searchParams.has("profile")) {
         const lookupId = normalizeProfileId(url.searchParams.get("profile")?.trim());
         return lookupId ? redirect(`/${lookupId}/configure`)
-          : page("create", { status: 400, message: "Enter a valid profile UUID." });
+          : page("protect", { status: 400, message: "Enter a valid profile UUID." });
       }
       const draft = aniListSetupAvailable ? aniList.readSetup(request) : null;
       const connected = draft ? await store.getAniListDraft(draft.id) : null;
@@ -492,6 +493,7 @@ export function createAddonProfileHandler({
         return redirect(aniListStep(null, outcome), aniList?.clearFlowCookie());
       }
 
+      if (request.method === "GET" && !draft) return page("protect");
       let settings = draft ? { titleStyle: normalizeTitlePreference(draft.settings.titleStyle),
         catalogIds: draft.settings.catalogIds.filter(catalogId => defaults.catalogIds.includes(catalogId)),
         catalogOrder: draft.settings.catalogOrder, scheduleMode: draft.settings.scheduleMode } : defaults;
@@ -514,7 +516,21 @@ export function createAddonProfileHandler({
 
       if (!store) throw new Error("Profile storage unavailable");
       const form = await readForm(request);
-      if (!form || form.get("action") !== "create") return createPage({ status: 400, message: "Invalid form submission." });
+      if (form?.get("action") === "protect") {
+        const retryAfter = await store.attempt(`create:${getCatalogClientIdentifier(request)}`, 5);
+        if (retryAfter > 0) return page("protect", { status: 429, retryAfter, message: "Too many attempts. Try again later." });
+        const password = form.get("password");
+        if (!validNewPassword(password) || password !== form.get("confirmation")) {
+          return page("protect", { status: 400, message: "Use matching passwords with at least 12 characters and at most 256 bytes." });
+        }
+        const newId = randomUUID();
+        const credentials = await createProfileCredentials(password);
+        if (!(await store.put(newId, { ...defaults, ...credentials, setupPending: true }, { create: true }))) {
+          throw new Error("Profile creation failed");
+        }
+        return redirect(`/${newId}/configure?step=2`, makeProfileCookies(newId, credentials.sessionKey, secure));
+      }
+      if (!form || form.get("action") !== "create") return page("protect", { status: 400, message: "Invalid form submission." });
       const operation = form.get("setupAniList");
       const submitted = readSettings(form, defaults);
       settings = submitted.settings;
@@ -527,6 +543,8 @@ export function createAddonProfileHandler({
         return redirect("/configure", aniListSetupAvailable ? [aniList.clearFlowCookie(), aniList.clearSetupCookie()] : []);
       }
       if (operation === "connect" || operation === "disconnect") {
+        // Only an existing pre-profile OAuth draft can continue the older flow.
+        if (!draft) return page("protect", { status: 401, message: "Create your profile before connecting AniList." });
         if (!aniListSetupAvailable) return createPage({ status: 503, message: "AniList sign-in is unavailable on this instance." });
         if (operation === "disconnect") {
           if (draft) {
@@ -552,7 +570,7 @@ export function createAddonProfileHandler({
       }
       if (operation !== null) return createPage({ status: 400, message: "Invalid form submission." });
       const retryAfter = await store.attempt(`create:${client}`, 5);
-      if (retryAfter > 0) return createPage({ status: 429, retryAfter, step: submitted.errorStep ?? PROFILE_SAVE_STEP,
+      if (retryAfter > 0) return createPage({ status: 429, retryAfter, step: submitted.errorStep ?? PROFILE_REVIEW_STEP,
         message: "Too many attempts. Try again later." });
       const password = form.get("password");
       const validPassword = validNewPassword(password) && password === form.get("confirmation");
@@ -579,7 +597,7 @@ export function createAddonProfileHandler({
         message: "One or more AniList lists have changed. Review your selection and save again." });
       if (submitted.errorStep) return createPage({ status: 400, step: submitted.errorStep,
         message: submitted.errorMessage ?? "Choose a title language and at least one catalog." });
-      if (!validPassword) return createPage({ status: 400, step: PROFILE_SAVE_STEP,
+      if (!validPassword) return createPage({ status: 400, step: 1,
         message: "Use matching passwords with at least 12 characters and at most 256 bytes." });
       if (draft && !connected && await store.get(draft.id)) {
         return createPage({ status: 409, message: "This setup was already saved. Open your saved profile to make more changes." });
@@ -744,11 +762,12 @@ export function createAddonProfileHandler({
         const client = getCatalogClientIdentifier(request);
         const retryAfter = await store.attempt(`edit:${client}`, 20);
         if (retryAfter > 0) return page("login",
-          { status: 429, retryAfter, settings: submitted?.settings, step: submitted?.errorStep ?? PROFILE_SAVE_STEP, message: "Too many attempts. Try again later." });
+          { status: 429, retryAfter, settings: submitted?.settings, step: submitted?.errorStep ?? PROFILE_REVIEW_STEP, message: "Too many attempts. Try again later." });
         const password = form.get("password");
         const targetId = standaloneLogin ? normalizeProfileId(form.get("profileId")?.trim()) : id;
         const profile = targetId ? await store.get(targetId) : null;
         if (!profile && !standaloneLogin) return page("unavailable", { status: 404, message: "This profile could not be found." });
+        setupPending = profile?.setupPending === true;
         if (["save", "anilist-disconnect"].includes(action) && !isSignedIn(request, id, profile.sessionKey)) {
           return page("login", { status: 401, message: "Sign in before editing this profile." });
         }
@@ -766,7 +785,7 @@ export function createAddonProfileHandler({
             return page("login", { status: 401, loginId: standaloneLogin ? targetId : undefined,
               message: standaloneLogin ? "The profile UUID or password is incorrect." : "The profile password is incorrect." });
           }
-          return redirect(`/${targetId}/configure?dashboard=1`, makeProfileCookies(targetId, profile.sessionKey, secure));
+          return redirect(`/${targetId}/configure?${setupPending ? "step=2" : "dashboard=1"}`, makeProfileCookies(targetId, profile.sessionKey, secure));
         }
         const { settings, errorStep } = submitted;
         const connection = await store.getAniList?.(id);
@@ -780,9 +799,9 @@ export function createAddonProfileHandler({
           step, status, message,
           savedReview: savedReviewFor(profile, connection),
           integration: integrationView(profile, connection, lists, revision ? chosen : undefined) });
-        if (!(await checkProfilePassword(password, profile))) {
+        if (!setupPending && !(await checkProfilePassword(password, profile))) {
           if (canSelect) lists = await aniList.loadLists(id, connection).catch(() => undefined);
-          return editError(PROFILE_SAVE_STEP, 401, "The profile password is incorrect.");
+          return editError(PROFILE_REVIEW_STEP, 401, "The profile password is incorrect.");
         }
         if (!filterValid) return editError(PROFILE_ANILIST_STEP, 409, "Your AniList connection changed. Reconnect or turn off the completed-title filter.");
         if (revision !== null) {
@@ -808,6 +827,7 @@ export function createAddonProfileHandler({
         }
         if (errorStep) return editError(errorStep, 400, submitted.errorMessage ?? "Choose a title language and at least one catalog.");
         const { anilistUsername: _oldUsername, hideListedAnime: _oldFilter, ...record } = profile;
+        delete record.setupPending;
         if (profile.aniListSelection?.revision !== connection?.revision) delete record.aniListSelection;
         if (profile.completedFilterRevision !== connection?.revision) delete record.completedFilterRevision;
         saveCatalogPresentation(settings, settings.aniListSelection?.lists ?? selectedAniList(profile, connection), profile);
@@ -838,6 +858,7 @@ export function createAddonProfileHandler({
       }
       const session = readProfileSession(request, id, profile.sessionKey);
       if (!session) return page("login");
+      setupPending = profile.setupPending === true;
       const home = readHomeProfileCookie(request.headers.get("cookie"));
       if (home?.id !== id || home.expires !== session.expires || !verifyHomeProfileCookie(home, profile.sessionKey)) {
         homeCookie = makeHomeProfileCookie(id, profile.sessionKey, session.expires, secure);
@@ -874,17 +895,17 @@ export function createAddonProfileHandler({
       }
       const saved = url.searchParams.get("saved") === "1";
       if (saved || url.searchParams.get("install") === "1") {
-        return page("install", { message: saved ? "Profile saved." : "",
+        return page("install", { settings, catalogCount: profileManifest(profile, connection).catalogs.length, message: saved ? "Profile saved." : "",
           aniListCatalogCount: selectedAniList(profile, connection).length });
       }
-      if (url.searchParams.get("dashboard") === "1") {
+      if (!setupPending && url.searchParams.get("dashboard") === "1") {
         return page("dashboard", { settings, dashboard: {
           catalogs: profileManifest(profile, connection).catalogs,
           hideCompleted: aniListAvailable && isActiveAniList(connection) && profile.completedFilterRevision === connection.revision,
         },
           integration: integrationView(profile, connection) });
       }
-      const nextStep = Object.hasOwn(ANILIST_NOTICES, aniListAction) ? PROFILE_ANILIST_STEP : requestedStep ?? 1;
+      const nextStep = Object.hasOwn(ANILIST_NOTICES, aniListAction) ? PROFILE_ANILIST_STEP : requestedStep ?? 2;
       const step = nextStep >= PROFILE_REVIEW_STEP && !settings.catalogIds.length && !settings.smartCatalogs?.length
         ? PROFILE_SMART_STEP : nextStep;
       let lists;
@@ -898,7 +919,7 @@ export function createAddonProfileHandler({
             error instanceof AniListProfileError ? error.message : "AniList is temporarily unavailable.");
         }
       }
-      return page("edit", { settings, step, integration: integrationView(profile, connection, lists), savedReview: savedReviewFor(profile, connection),
+      return page("edit", { settings, step, resumeAvailable: setupPending && !aniListAction, integration: integrationView(profile, connection, lists), savedReview: savedReviewFor(profile, connection),
         message: Object.hasOwn(ANILIST_NOTICES, aniListAction) ? ANILIST_NOTICES[aniListAction] : undefined });
     } catch (error) {
       if (aniListRequest) return error instanceof AniListProfileError

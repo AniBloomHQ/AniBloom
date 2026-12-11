@@ -86,7 +86,7 @@ test("public catalogs and legacy language aliases use English BetterPosters with
 
 test("homepage links to profile setup without an artwork selector", () => {
   const html=renderHome();
-  assert.match(html,/class="setup-choice" href="\/configure"/);
+  assert.match(html,/class="setup-choice" href="\/login"/);
   assert.doesNotMatch(html,/id="artwork-provider"/);
   assert.doesNotMatch(html,/PostersPlus/);
   assert.doesNotMatch(html,/Catalog artwork source/);
