@@ -197,6 +197,19 @@ if (wizard) {
   const schedule = wizard.elements.namedItem("scheduleMode");
   const password = wizard.elements.namedItem("password");
   const confirmation = wizard.elements.namedItem("confirmation");
+  const saveDialog = wizard.querySelector("#save-confirmation");
+  const confirmInDialog = typeof saveDialog?.showModal === "function";
+  if (confirmInDialog) {
+    saveDialog.querySelector("[data-password-slot]").append(wizard.querySelector("[data-save-password]"));
+    save.setAttribute("aria-haspopup", "dialog");
+    save.setAttribute("aria-controls", saveDialog.id);
+    saveDialog.querySelector("[data-cancel-save]").addEventListener("click", () => saveDialog.close());
+    saveDialog.addEventListener("close", () => {
+      password.value = "";
+      updateProgressButtons();
+      save.focus();
+    });
+  }
   const encoder = new TextEncoder();
   let currentStep = Number(wizard.dataset.startStep);
   const creating = wizard.elements.namedItem("action").value === "create";
@@ -283,7 +296,7 @@ if (wizard) {
     if (!keepDraft) return;
     const activeRevision = aniListRevision?.value ?? null;
     writeDraft({
-      savedAt: Date.now(), step: currentStep, wizardVersion: 3, scheduleMode: schedule.value, titleStyle: language.value, order: reviewOrder, names: [...catalogNames],
+      savedAt: Date.now(), step: currentStep, wizardVersion: 4, nuvioStep: wizard.hasAttribute("data-nuvio-step"), scheduleMode: schedule.value, titleStyle: language.value, order: reviewOrder, names: [...catalogNames],
       smartCatalogs, discoverOnly: [...discoverOnly],
       builtIn: [...list.querySelectorAll('input[name="catalog"]')].map(input => [input.value, input.checked]),
       aniListRevision: activeRevision, aniList: activeRevision
@@ -319,7 +332,10 @@ if (wizard) {
     }
     if (!fromOAuth) {
       draftPrompt.hidden = true;
-      const storedStep = draft.wizardVersion === 3 ? draft.step : draft.step + (draft.wizardVersion !== 2 && draft.step >= 3 ? 2 : 1);
+      let storedStep = draft.wizardVersion >= 3 ? draft.step : draft.step + (draft.wizardVersion !== 2 && draft.step >= 3 ? 2 : 1);
+      if (storedStep >= 6 && Boolean(draft.nuvioStep) !== wizard.hasAttribute("data-nuvio-step")) {
+        storedStep += wizard.hasAttribute("data-nuvio-step") ? 1 : -1;
+      }
       showStep(Math.min(storedStep, hasCatalogs() ? reviewStep : smartStep));
     }
   }
@@ -644,7 +660,7 @@ if (wizard) {
     const catalogsReady = languageReady && hasCatalogs();
     const passwordReady = (!password || password.validity.valid) && (!confirmation || confirmation.validity.valid);
     const available = [true, ...panels.slice(1).map((_, index) => index + 2 <= smartStep ? languageReady : catalogsReady),
-      catalogsReady && passwordReady && !save.disabled];
+      catalogsReady && (confirmInDialog || passwordReady) && !save.disabled];
     for (const [index, button] of progressButtons.entries()) button.disabled = !available[index];
   }
 
@@ -707,6 +723,12 @@ if (wizard) {
       event.preventDefault();
       return;
     }
+    if (confirmInDialog && !saveDialog.open) {
+      event.preventDefault();
+      saveDialog.showModal();
+      password.focus();
+      return;
+    }
     updatePasswordValidity();
     if (password && (!password.validity.valid || (confirmation && !confirmation.validity.valid))) {
       if (creating) showStep(1);
@@ -732,6 +754,10 @@ if (wizard) {
   progress.hidden = false;
   mobileStep.hidden = false;
   showStep(!hasCatalogs() && currentStep >= reviewStep ? smartStep : currentStep, false);
+  if (confirmInDialog && saveDialog.hasAttribute("data-password-error")) {
+    saveDialog.showModal();
+    password.focus();
+  }
   if (storedDraft && draftPrompt) {
     draftPrompt.querySelector("[data-discard-draft]")?.addEventListener("click", () => {
       writeDraft(null);
@@ -748,6 +774,181 @@ if (wizard) {
     updateProgressButtons();
     saveDraft();
   }
+}
+
+const trackingForm = document.querySelector("[data-step-tracking]");
+if (trackingForm) {
+  const controls = document.querySelector("[data-step-tracking-controls]");
+  const automatic = trackingForm.elements.namedItem("automaticTracking");
+  const planning = trackingForm.elements.namedItem("planning");
+  const status = controls.querySelector("[data-step-tracking-status]");
+  let saved = { enabled: automatic.checked, planning: planning.checked };
+  let busy = false;
+  controls.querySelector("[data-tracking-apply]").hidden = true;
+  planning.disabled = !automatic.checked;
+
+  function applyTrackingState(state) {
+    automatic.checked = state.enabled;
+    planning.checked = state.planning;
+    if (typeof state.installation === "string") trackingForm.elements.installation.value = state.installation;
+    saved = state;
+  }
+
+  trackingForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (busy) return;
+    const body = new URLSearchParams(new FormData(trackingForm));
+    busy = true;
+    automatic.disabled = true;
+    planning.disabled = true;
+    status.textContent = "Saving tracking settings…";
+    try {
+      const response = await fetch(trackingForm.getAttribute("action"), {
+        method: "POST", headers: { Accept: "application/json" }, body, signal: AbortSignal.timeout(12000),
+      });
+      const state = await response.json();
+      if (!response.ok || typeof state.enabled !== "boolean") throw new Error();
+      applyTrackingState(state);
+      status.textContent = state.enabled ? "Automatic updates are on. Use the private URL in Install Addon."
+        : "Automatic updates are off. Your addon URL and catalogs keep working.";
+    } catch {
+      applyTrackingState(saved);
+      status.textContent = "Could not confirm the change. Checking the current settings…";
+      try {
+        const response = await fetch(trackingForm.getAttribute("action") + "?tracker=1", {
+          headers: { Accept: "application/json" }, signal: AbortSignal.timeout(12000),
+        });
+        const state = await response.json();
+        if (!response.ok || typeof state.sync !== "boolean") throw new Error();
+        applyTrackingState({ enabled: state.sync, planning: state.planning, installation: state.installation });
+        status.textContent = "Current settings loaded. Try your change again if needed.";
+      } catch {
+        status.textContent = "Could not verify tracking settings. Reload Step 5 before changing tracking again.";
+        return;
+      }
+    } finally {
+      busy = false;
+      automatic.disabled = false;
+      planning.disabled = !automatic.checked;
+    }
+  });
+  controls.addEventListener("change", event => {
+    if (event.target === automatic || event.target === planning) trackingForm.requestSubmit();
+  });
+}
+
+const trackingContainer = document.querySelector("[data-dashboard-tracker]");
+if (trackingContainer) {
+  const content = trackingContainer.querySelector("[data-tracker-content]");
+  const feedback = trackingContainer.querySelector("[data-tracker-status]");
+  const headingActions = trackingContainer.querySelector("[data-tracker-heading-actions]");
+  let disposeActivity = () => {};
+  function paginateActivity() {
+    disposeActivity();
+    const activity = content.querySelector("[data-tracker-activity]");
+    if (!activity) return;
+    const rows = [...activity.querySelectorAll("tbody tr")];
+    const pagination = activity.querySelector("[data-tracker-pagination]");
+    const previous = activity.querySelector('[data-tracker-page="previous"]');
+    const next = activity.querySelector('[data-tracker-page="next"]');
+    const footer = activity.querySelector("[data-tracker-scroll-footer]");
+    const loadMore = activity.querySelector("[data-tracker-load-more]");
+    const end = activity.querySelector("[data-tracker-end]");
+    const mobile = window.matchMedia("(max-width: 800px)");
+    const pageSize = 10;
+    const pages = Math.ceil(rows.length / pageSize);
+    let page = 0;
+    let visible = pageSize;
+    const observer = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
+      if (mobile.matches && entries.some(entry => entry.isIntersecting) && visible < rows.length) {
+        visible = Math.min(visible + pageSize, rows.length);
+        showPage();
+      }
+    }, { rootMargin: "0px 0px 240px 0px" }) : null;
+    function showPage() {
+      const start = mobile.matches ? 0 : page * pageSize;
+      const limit = mobile.matches ? visible : start + pageSize;
+      rows.forEach((row, index) => { row.hidden = index < start || index >= limit; });
+      pagination.hidden = mobile.matches;
+      footer.hidden = !mobile.matches;
+      activity.querySelector("[data-tracker-range]").textContent = `Showing ${start + 1}–${Math.min(start + pageSize, rows.length)} of ${rows.length} activities`;
+      activity.querySelector("[data-tracker-page-label]").textContent = `Page ${page + 1} of ${pages}`;
+      previous.disabled = page === 0;
+      next.disabled = page === pages - 1;
+      const finished = visible >= rows.length;
+      activity.querySelector("[data-tracker-scroll-status]").textContent = `Showing ${Math.min(visible, rows.length)} of ${rows.length} activities`;
+      end.hidden = !finished;
+      loadMore.hidden = finished || !!observer;
+      if (!mobile.matches || finished) observer?.unobserve(footer);
+      else observer?.observe(footer);
+    }
+    showPage();
+    mobile.addEventListener("change", showPage);
+    disposeActivity = () => {
+      observer?.disconnect();
+      mobile.removeEventListener("change", showPage);
+    };
+    loadMore.addEventListener("click", () => {
+      visible = Math.min(visible + pageSize, rows.length);
+      showPage();
+    });
+    pagination.addEventListener("click", event => {
+      const button = event.target.closest("[data-tracker-page]");
+      if (!button || button.disabled) return;
+      page += button === next ? 1 : -1;
+      showPage();
+      if (button.disabled) (button === next ? previous : next).focus({ preventScroll: true });
+    });
+  }
+  function placeTrackerActions() {
+    const actions = content.querySelector(".profile-tracker-actions");
+    headingActions.replaceChildren(...(actions ? [actions] : []));
+  }
+  placeTrackerActions();
+  paginateActivity();
+  let busy = false;
+
+  async function loadTracking(url, options = {}) {
+    if (busy) return;
+    busy = true;
+    content.inert = true;
+    headingActions.inert = true;
+    feedback.textContent = "Loading tracking activity…";
+    try {
+      const response = await fetch(url, { ...options, headers: { Accept: "application/json" }, signal: AbortSignal.timeout(15000) });
+      if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("Sign in again to manage tracking.");
+      const view = await response.json();
+      if (typeof view.html !== "string") throw new Error(view.error || "Could not load tracking activity.");
+      // The authenticated configure endpoint escapes activity and account data in this fragment.
+      content.innerHTML = view.html;
+      placeTrackerActions();
+      paginateActivity();
+      trackingContainer.setAttribute("data-tracker-loaded", "");
+      feedback.textContent = view.message || "";
+    } catch (error) {
+      feedback.textContent = error.name === "Error" ? error.message : "Could not load tracking activity. Please try again.";
+    } finally {
+      content.inert = false;
+      headingActions.inert = false;
+      busy = false;
+    }
+  }
+
+  trackingContainer.addEventListener("tracking-open", () => {
+    if (!trackingContainer.hasAttribute("data-tracker-loaded")) loadTracking(trackingContainer.dataset.trackerUrl);
+  });
+  trackingContainer.addEventListener("click", event => {
+    const refresh = event.target.closest("[data-refresh-tracking]");
+    if (refresh) {
+      event.preventDefault();
+      loadTracking(refresh.href);
+    }
+  });
+  trackingContainer.addEventListener("submit", event => {
+    event.preventDefault();
+    const form = event.target;
+    loadTracking(form.getAttribute("action"), { method: "POST", body: new URLSearchParams(new FormData(form, event.submitter)) });
+  });
 }
 
 const aniListAuthorization = document.querySelector("[data-anilist-authorize]");
@@ -948,4 +1149,42 @@ if (manifestCheck) {
       manifestCheck.disabled = false;
     }
   });
+}
+
+
+const dashboardTabs = document.querySelector("[data-dashboard-tabs]");
+if (dashboardTabs) {
+  const tabs = [...dashboardTabs.querySelectorAll('[role="tab"]')];
+  const panels = [...document.querySelectorAll("[data-dashboard-panel]")];
+  function selectDashboardTab(tab) {
+    for (const button of tabs) {
+      button.setAttribute("aria-selected", String(button === tab));
+      button.tabIndex = button === tab ? 0 : -1;
+    }
+    for (const panel of panels) {
+      panel.hidden = panel.id !== tab.getAttribute("aria-controls");
+      panel.setAttribute("role", "tabpanel");
+      panel.tabIndex = 0;
+      if (!panel.hidden) panel.dispatchEvent(new Event("tracking-open"));
+    }
+  }
+  dashboardTabs.addEventListener("click", event => {
+    const tab = event.target.closest('[role="tab"]');
+    if (tab) {
+      selectDashboardTab(tab);
+      tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  });
+  dashboardTabs.addEventListener("keydown", event => {
+    const index = tabs.indexOf(event.target);
+    if (index < 0 || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+      : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+    selectDashboardTab(tabs[next]);
+    tabs[next].focus();
+    tabs[next].scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+  selectDashboardTab(tabs.find(tab => tab.id === dashboardTabs.dataset.initialTab) ?? tabs[0]);
+  dashboardTabs.hidden = false;
 }

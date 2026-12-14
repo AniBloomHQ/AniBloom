@@ -12,6 +12,9 @@ import { ADDON_VERSION } from "../api/version.js";
 import { BASE_URL } from "../api/config.js";
 import { createAddonProfileHandler, matchProfileRoute } from "../api/addon-profile.js";
 import { createHostedProfileStore, createLocalProfileStore } from "../lib/addon-profile-store.js";
+import { createAniListClient } from "../lib/anilist-profile.js";
+import { loadTrackingMappings } from "../lib/anibridge-mapping.js";
+import { createTrackerRetryRunner } from "../lib/tracker-retries.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const port = Number(process.env.PORT || 3000);
@@ -19,6 +22,7 @@ const port = Number(process.env.PORT || 3000);
 // Use hashes so the preview can keep blocking other inline styles.
 const codexAnnotationStyleHashes = [
   "sha256-62lPaUtpvg47KrxPOXYc0Ki8fkE6PNsbY5I9DpyEwZ4=",
+  "sha256-ZzewhgBFITQeUHvM5w6+OEK1cxiNvPd1ERZK8Kga1C8=",
   "sha256-6ddE/BE/E7OfXOyznfBSKxo7Dfm3OMuxy0O5a2y6TqI=",
   "sha256-OUoShR0c3lqWNHEaHdorwfYnp/0EJHI/7QhTEUtan9w=",
 ].join(" ");
@@ -88,6 +92,7 @@ export function createPreviewServer({
   profileOrigin = process.env.ANIBLOOM_PUBLIC_ORIGIN ? BASE_URL : `http://localhost:${port}`,
   profileStore = createLocalProfileStore(resolve(root, process.env.ANIBLOOM_LOCAL_PROFILE_DIR || ".cache/addon-profiles")),
   profileStyleHashes = codexAnnotationStyleHashes,
+  trackerRetryInterval = 60000,
 } = {}) {
   const profileHandler = createAddonProfileHandler({ store: profileStore, origin: profileOrigin });
   const hashes = profileStyleHashes.trim().split(/\s+/).filter(Boolean);
@@ -95,7 +100,7 @@ export function createPreviewServer({
     throw new Error("ANIBLOOM_DEV_PROFILE_STYLE_HASHES must contain only SHA-256 CSP hashes.");
   }
   const profileStylePolicy = hashes.map(hash => `'${hash}'`).join(" ");
-  return createServer(async (request, response) => {
+  const server = createServer(async (request, response) => {
   const url = new URL(request.url || "/", `http://${request.headers.host || "localhost"}`);
   if (url.pathname.startsWith("/assets/") && await serveAsset(url.pathname, response)) return;
   if (url.pathname === "/privacy.html" && await servePrivacyPage(response)) return;
@@ -151,6 +156,18 @@ export function createPreviewServer({
     response.end("Internal server error");
   }
   });
+  const retry = createTrackerRetryRunner({ store: profileStore, aniList: createAniListClient({ origin: profileOrigin }),
+    loadMappings: loadTrackingMappings });
+  let timer;
+  server.on("listening", () => {
+    if (!trackerRetryInterval) return;
+    const tick = () => retry().catch(() => console.error("[dev-server] Tracking retry scan unavailable"));
+    timer = setInterval(tick, trackerRetryInterval);
+    timer.unref();
+    void tick();
+  });
+  server.on("close", () => clearInterval(timer));
+  return server;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

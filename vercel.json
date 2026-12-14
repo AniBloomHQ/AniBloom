@@ -3,7 +3,16 @@
   "git": {
     "deploymentEnabled": false
   },
+  "crons": [{ "path": "/api/tracker-retries", "schedule": "0 0 * * *" }],
   "rewrites": [
+    {
+      "source": "/addon/:addonPath*",
+      "destination": "/api/addon-profile?mode=addon&addonPath=:addonPath*"
+    },
+    {
+      "source": "/tracker/:trackerPath*",
+      "destination": "/api/addon-profile?mode=tracker&trackerPath=:trackerPath*"
+    },
     {
       "source": "/configure",
       "destination": "/api/addon-profile?mode=setup"

@@ -180,7 +180,7 @@ function renderHome(res, profileId) {
     '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
     '<meta name="color-scheme" content="dark light"><meta name="theme-color" content="#090B0D">',
     '<meta name="description" content="Discover anime in Nuvio with nine built-in catalogs, password-protected profiles, smart catalogs, AniList imports and inline poster previews.">',
-    '<title>AniBloom — Anime Discovery for Nuvio</title><link rel="stylesheet" href="/assets/anibloom.css"><script src="/assets/anibloom-home.js" defer></script><script src="/assets/catalog-preview-dialog.js" defer></script></head><body>',
+    '<title>AniBloom — Anime Discovery for Nuvio</title><link rel="stylesheet" href="/assets/anibloom.css"><link rel="stylesheet" href="/assets/site-scroll.css"><script src="/assets/site-scroll.js" defer></script><script src="/assets/anibloom-home.js" defer></script><script src="/assets/catalog-preview-dialog.js" defer></script></head><body>',
     '<a class="skip-link" href="#main-content">Skip to content</a>',
     '<header class="site-header"><div class="container header-inner">',
     '<a class="brand" href="#home" aria-label="AniBloom home"><img src="/assets/anibloom-icon.png" width="43" height="43" alt=""><span class="brand-name">AniBloom</span><span class="brand-tagline">Anime Discovery for Nuvio</span></a>',

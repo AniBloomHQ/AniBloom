@@ -18,13 +18,20 @@ import {
   readHomeProfileCookie, readProfileSession, validNewPassword, verifyHomeProfileCookie,
 } from "../lib/addon-profile-auth.js";
 import {
-  PROFILE_ANILIST_STEP, PROFILE_CATALOG_REQUIRED, PROFILE_REVIEW_STEP, PROFILE_SMART_STEP, renderProfilePage,
+  PROFILE_ANILIST_STEP, PROFILE_CATALOG_REQUIRED, PROFILE_REVIEW_STEP, PROFILE_SMART_STEP, renderProfilePage, renderTracker,
 } from "../lib/addon-profile-page.js";
-import { createHostedProfileStore, normalizeProfileId } from "../lib/addon-profile-store.js";
+import { createHostedProfileStore, normalizeProfileId, trackerRetryDue } from "../lib/addon-profile-store.js";
 import {
   ANILIST_CALLBACK, ANILIST_COMPLETED_LIST, ANILIST_DRAFT_SECONDS, ANILIST_LIST_ID, aniListCatalogRows, AniListProfileError, createAniListClient,
   MAX_ANILIST_LIST_ENTRIES, MAX_ANILIST_LISTS,
 } from "../lib/anilist-profile.js";
+
+import { describeTrackerActivity, hasCombinedInstall, matchTrackerPath, previewTracker, receiveTracker, syncTracker, trackerInstallUrl, trackerManifest, validTrackerInstall } from "../lib/nuvio-tracker.js";
+import { createNuvioAccountClient, NuvioError } from "../lib/nuvio-account.js";
+import { handleNuvioSync } from "../lib/nuvio-profile-sync.js";
+import { withBatchDeadline } from "../lib/batch-deadline.js";
+import { keepCatalogTaskAlive } from "../lib/catalog-runtime-cache.js";
+import { loadTrackingMappings } from "../lib/anibridge-mapping.js";
 
 const MAX_FORM_BYTES = 131_072;
 const MAX_PROFILE_CATALOGS = 9 + MAX_SMART_CATALOGS + 2 * MAX_ANILIST_LISTS;
@@ -45,6 +52,8 @@ export function matchProfileRoute(url, { allowInternal = false } = {}) {
   }
   if (/^\/login\/?$/.test(url.pathname)) return { mode: "login" };
   if (url.pathname === ANILIST_CALLBACK) return { mode: "anilist-callback" };
+  if (url.pathname.startsWith("/addon/")) return matchTrackerPath(url.pathname.slice("/addon/".length), true);
+  if (url.pathname.startsWith("/tracker/")) return matchTrackerPath(url.pathname.slice("/tracker/".length));
   const parts = /^\/([^/]+)\/(configure\/?|manifest\.json|catalog\/(series|movie|anime)\/([a-z0-9_]+)(?:\.json|\/([^/]+)))$/.exec(url.pathname);
   const id = normalizeProfileId(parts?.[1]);
   if (id) {
@@ -53,6 +62,8 @@ export function matchProfileRoute(url, { allowInternal = false } = {}) {
   }
   if (!allowInternal || url.pathname !== "/api/addon-profile") return null;
   const mode = url.searchParams.get("mode");
+  if (mode === "addon") return matchTrackerPath(url.searchParams.get("addonPath") ?? "", true);
+  if (mode === "tracker") return matchTrackerPath(url.searchParams.get("trackerPath") ?? "");
   const profileId = normalizeProfileId(url.searchParams.get("profileId"));
   if (["setup", "login", "anilist-callback"].includes(mode)) return { mode };
   if (!profileId || !["configure", "manifest", "catalog"].includes(mode)) return null;
@@ -264,7 +275,10 @@ const ANILIST_NOTICES = {
 export function createAddonProfileHandler({
   store, origin = BASE_URL, serveCatalog = fetchCatalog, servePreview = catalogPreview.fetch,
   aniList = createAniListClient({ origin }), acquirePermit = acquireCatalogRequestPermit,
+  nuvio = createNuvioAccountClient(),
   fetchSmartPage = querySmartAnime, loadSeriesMedia = queryCatalogSeriesByIds,
+  deferTracking = keepCatalogTaskAlive,
+  trackingMappings = () => withCatalogDeadline(loadTrackingMappings, 8_000),
   resolveAniListCatalog = rows => withCatalogDeadline(() => canonicalizeCatalogPage(rows, {
     allowProductionIdentityCache: true, enableKitsuFallback: true,
   })),
@@ -273,6 +287,7 @@ export function createAddonProfileHandler({
   const aniListAvailable = Boolean(aniList && store?.getAniList && store?.updateAniList);
   const aniListSetupAvailable = Boolean(aniListAvailable && store.createWithAniListDraft);
   const listMediaPages = new WeakMap();
+  const scheduleSync = (id, key, options) => deferTracking(syncTracker(id, key, store, aniList, trackingMappings, options));
 
   function listMediaPage(list, field, page) {
     if (!listMediaPages.has(list)) listMediaPages.set(list, new Map());
@@ -349,7 +364,7 @@ export function createAddonProfileHandler({
       return redirect(aniListStep(result.setup ? null : result.id, result.finish ? "finish" : "cancelled"), result.cookie);
     }
     const standaloneLogin = mode === "login";
-    const addonRequest = mode === "manifest" || mode === "catalog";
+    const addonRequest = mode === "manifest" || mode === "catalog" || mode === "tracker" || mode === "addon-configure";
     const configurationRequest = mode === "setup" || mode === "configure";
     const smartPreview = configurationRequest && request.method === "GET" && url.searchParams.has("smartPreview");
     const previewRequest = configurationRequest && request.method === "GET" && (url.searchParams.has("preview") || smartPreview);
@@ -367,16 +382,16 @@ export function createAddonProfileHandler({
     const definitions = catalogDefinitions(now);
     const defaults = { titleStyle: "english", catalogIds: definitions.map(catalog => catalog.id) };
     const stepParam = url.searchParams.get("step");
-    const requestedStep = /^[1-9]$/.test(stepParam) && Number(stepParam) <= PROFILE_REVIEW_STEP ? Number(stepParam) : null;
+    const requestedStep = /^[1-9]$/.test(stepParam) && Number(stepParam) <= PROFILE_REVIEW_STEP + 1 ? Number(stepParam) : null;
     let homeCookie;
     let setupPending = false;
     const page = (pageMode, { settings = defaults, message, status = 200, retryAfter, loginId, step, integration,
-      aniListCatalogCount = 0, authorizeUrl, savedReview, resumeAvailable, dashboard, catalogCount, cookies = [] } = {}) => {
+      aniListCatalogCount = 0, authorizeUrl, savedReview, resumeAvailable, dashboard, tracker, catalogCount, cookies = [] } = {}) => {
       const response = new Response(
         renderProfilePage({ mode: pageMode, setupPending, seasonInfo: now, definitions, settings, id, origin, loginId, message,
           error: status >= 400, step, integration, subScheduleAvailable: Boolean(process.env.ANIMESCHEDULE_API_TOKEN),
           aniListAvailable: mode === "setup" ? aniListSetupAvailable : aniListAvailable,
-          aniListCatalogCount, authorizeUrl, savedReview, resumeAvailable, dashboard, catalogCount }),
+          aniListCatalogCount, authorizeUrl, savedReview, resumeAvailable, dashboard, tracker, catalogCount }),
         { status, headers: {
           ...PRIVATE_HEADERS,
           // Browsers suppress the Origin header on form posts from no-referrer pages.
@@ -422,6 +437,7 @@ export function createAddonProfileHandler({
       if (!connection?.encryptedToken) return null;
       const savedLists = selectedAniList(profile, connection);
       return { name: connection.name, expired: connection.expiresAt <= Date.now(), revision: connection.revision,
+        tracking: { sync: !!connection.tracker?.sync, installation: connection.tracker?.key, planning: connection.tracker?.planning },
         lists: lists?.map(summarizeAniList), syncedAt: lists && aniList.getListSyncTime?.(lists),
         chosen: chosen ?? savedLists.map(list => list.id), savedCatalogs: savedLists.flatMap(aniListCatalogRows) };
     }
@@ -700,6 +716,10 @@ export function createAddonProfileHandler({
     }
 
     try {
+      if (mode === "tracker") return aniListAvailable ? await receiveTracker(route, store, json, scheduleSync) : json({}, 404);
+      const installConnection = route.combined && aniListAvailable ? await store.getAniList(id) : null;
+      if (route.combined && !validTrackerInstall(installConnection, route)) return json({}, 404);
+      if (mode === "addon-configure") return redirect(`/${id}/configure`);
       if (aniListRequest) return await handleAniListRequest();
       if (previewRequest) {
         let savedStyle = defaults.titleStyle;
@@ -747,13 +767,42 @@ export function createAddonProfileHandler({
       if (mode === "setup") return await handleSetup();
       if (standaloneLogin && request.method === "GET") return page("login");
       if (!store) throw new Error("Profile storage unavailable");
+      if (mode === "configure" && url.searchParams.has("nuvio")) {
+        const profile = await store.get(id);
+        const session = profile && readProfileSession(request, id, profile.sessionKey);
+        if (!session) return previewError("Sign in to manage Nuvio.", 401);
+        if (request.method === "POST" && request.headers.get("origin") !== origin) return previewError("Forbidden", 403);
+        const form = request.method === "POST" ? await readForm(request) : null;
+        if (request.method === "POST" && !form) return previewError("Invalid form submission.", 400);
+        const action = request.method === "GET" ? "status" : form.get("action");
+        const wait = await store.attempt(`nuvio:${id}`, action === "preview" ? 200 : 1000);
+        if (wait) return previewError("Too many Nuvio requests. Try again later.", 429);
+        try {
+          const result = await withBatchDeadline(() => handleNuvioSync({ id, sessionSignature: session.signature, action, form,
+            store, client: nuvio, aniList, loadMappings: trackingMappings }));
+          return Response.json(result, { headers: PRIVATE_HEADERS });
+        } catch (error) {
+          const known = error instanceof NuvioError || error instanceof AniListProfileError;
+          const message = known ? error.message + (error.retryAfter ? ` Try again in ${error.retryAfter} seconds.` : "")
+            : "Nuvio sync could not finish. Create a fresh preview before applying again.";
+          return previewError(message, known ? error.status : 503,
+            retryAfterHeaders({ retryAfterSeconds: error.retryAfter ?? error.retryAfterSeconds }));
+        } finally {
+          if (action === "apply") {
+            const current = await store.getAniList(id).catch(() => null);
+            if (current?.tracker?.sync && current.tracker.pending?.length) scheduleSync(id, current.tracker.key);
+          }
+        }
+      }
       if (request.method === "POST") {
         if (request.headers.get("origin") !== origin) return new Response("Forbidden", { status: 403, headers: PRIVATE_HEADERS });
         const form = await readForm(request);
         if (!form) return page("login", { status: 400, message: "Invalid form submission." });
-        const action = form.get("action");
+        const submittedAction = form.get("action");
+        const action = submittedAction === "tracker-settings"
+          ? form.has("automaticTracking") ? "tracker-sync" : "tracker-disable" : submittedAction;
         if (!((standaloneLogin && action === "login")
-          || (id && ["login", "save", "logout", "anilist-disconnect"].includes(action)))) {
+          || (id && ["login", "save", "logout", "anilist-disconnect", "tracker-enable", "tracker-sync", "tracker-retry", "tracker-disable"].includes(action)))) {
           return new Response("Invalid action", { status: 400, headers: PRIVATE_HEADERS });
         }
         if (action === "logout") return redirect(`/${id}/configure`,
@@ -768,8 +817,53 @@ export function createAddonProfileHandler({
         const profile = targetId ? await store.get(targetId) : null;
         if (!profile && !standaloneLogin) return page("unavailable", { status: 404, message: "This profile could not be found." });
         setupPending = profile?.setupPending === true;
-        if (["save", "anilist-disconnect"].includes(action) && !isSignedIn(request, id, profile.sessionKey)) {
+        if (["save", "anilist-disconnect", "tracker-enable", "tracker-sync", "tracker-retry", "tracker-disable"].includes(action) && !isSignedIn(request, id, profile.sessionKey)) {
           return page("login", { status: 401, message: "Sign in before editing this profile." });
+        }
+        if (action.startsWith("tracker-")) {
+          const trackerError = message => request.headers.get("accept") === "application/json"
+            ? previewError(message, 409) : page("unavailable", { status: 409, message });
+          const conn = await store.getAniList?.(id);
+          if (!conn || conn.revision !== form.get("revision") || (action !== "tracker-disable" && (!aniListAvailable || !isActiveAniList(conn)))) {
+            return trackerError("Your AniList connection changed. Reopen the tracker from your profile.");
+          }
+          const stepFive = form.get("returnTo") === "anilist";
+          const trackerPage = `/${id}/configure?tracker=1`;
+          const success = (current = conn) => stepFive && request.headers.get("accept") === "application/json"
+            ? Response.json({ enabled: !!current.tracker?.sync, planning: !!current.tracker?.planning,
+              installation: current.tracker?.key ?? "" }, { headers: PRIVATE_HEADERS })
+            : redirect(stepFive ? aniListStep(id) : trackerPage);
+          if (action === "tracker-retry" && conn.tracker?.sync && conn.tracker.key === form.get("installation")) {
+            if (form.get("confirmedPending") !== "yes" || form.get("pendingVersion") !== conn.tracker.version) {
+              return trackerError("Pending activity changed or was not reviewed. Open Review pending updates before confirming.");
+            }
+            await scheduleSync(id, conn.tracker.key, { force: true });
+            return redirect(`/${id}/configure?tracker=1`);
+          }
+          const updated = { ...conn };
+          if (action === "tracker-sync" && !conn.tracker?.sync && (conn.tracker?.key ?? "") === (form.get("installation") ?? "")) {
+            updated.tracker = { sync: true, combined: true, key: hasCombinedInstall(conn) ? conn.tracker.key : randomUUID(), version: randomUUID(), planning: form.has("planning"),
+              items: [], pending: [] };
+          } else if (action === "tracker-sync" && conn.tracker?.sync && conn.tracker.key === form.get("installation")
+            && conn.tracker.planning !== form.has("planning")) {
+            updated.tracker = { ...conn.tracker, planning: form.has("planning"), version: randomUUID() };
+          } else if (action === "tracker-enable" && !conn.tracker) {
+            updated.tracker = { key: randomUUID(), version: randomUUID(), planning: form.has("planning"), items: [] };
+          } else if (action === "tracker-disable" && conn.tracker?.key === form.get("installation")) {
+            if (hasCombinedInstall(conn)) {
+              updated.tracker = { sync: false, combined: true, key: conn.tracker.key, version: randomUUID(),
+                planning: false, items: [], pending: [] };
+            } else {
+              delete updated.tracker;
+            }
+          } else {
+            if (stepFive && action === "tracker-sync" && !conn.tracker?.sync) return previewError("Tracking changed. Reload Step 5 and try again.", 409);
+            return success();
+          }
+          if (!await store.updateAniList(id, conn.revision, updated, conn.tracker?.version ?? "")) {
+            return trackerError("Tracker activity changed. Refresh activity and try again.");
+          }
+          return success(updated);
         }
         if (action === "anilist-disconnect") {
           const connection = await store.getAniList?.(id);
@@ -799,7 +893,7 @@ export function createAddonProfileHandler({
           step, status, message,
           savedReview: savedReviewFor(profile, connection),
           integration: integrationView(profile, connection, lists, revision ? chosen : undefined) });
-        if (!setupPending && !(await checkProfilePassword(password, profile))) {
+        if (!(await checkProfilePassword(password, profile))) {
           if (canSelect) lists = await aniList.loadLists(id, connection).catch(() => undefined);
           return editError(PROFILE_REVIEW_STEP, 401, "The profile password is incorrect.");
         }
@@ -841,8 +935,14 @@ export function createAddonProfileHandler({
         scheduleMode: profile.scheduleMode, catalogOrder: profile.catalogOrder, catalogNames: profile.catalogNames, completedFilterRevision: profile.completedFilterRevision,
         smartCatalogs: profile.smartCatalogs, discoverOnly: profile.discoverOnly };
       if (mode === "manifest") {
-        const connection = aniListAvailable && profile.aniListSelection?.lists?.length ? await store.getAniList(id) : null;
-        return json(profileManifest(profile, connection));
+        const connection = installConnection ?? (aniListAvailable && profile.aniListSelection?.lists?.length ? await store.getAniList(id) : null);
+        const manifest = profileManifest(profile, connection);
+        if (route.combined) {
+          const tracking = trackerManifest(true);
+          manifest.resources.push(...tracking.resources);
+          manifest.description += " " + tracking.description;
+        }
+        return json(manifest);
       }
       if (mode === "catalog") {
         if (route.catalogId.startsWith("anilist_")) return await servePrivateList(route, profile);
@@ -864,6 +964,60 @@ export function createAddonProfileHandler({
         homeCookie = makeHomeProfileCookie(id, profile.sessionKey, session.expires, secure);
       }
       const connection = await store.getAniList?.(id);
+      const due = trackerRetryDue(connection);
+      if (url.searchParams.get("tracker") !== "pending" && aniListAvailable && due !== null && due <= Date.now()) await scheduleSync(id, connection.tracker.key);
+      function dashboardPage(options = {}) {
+        return page("dashboard", { settings, ...options, dashboard: {
+          catalogs: profileManifest(profile, connection).catalogs,
+          section: url.searchParams.get("section") === "nuvio" ? "nuvio" : undefined,
+          hideCompleted: aniListAvailable && isActiveAniList(connection) && profile.completedFilterRevision === connection.revision,
+        },
+          integration: integrationView(profile, connection) });
+      }
+      if (url.searchParams.has("tracker")) {
+        const active = aniListAvailable && isActiveAniList(connection);
+        const enabled = connection?.tracker;
+        const view = { active, revision: connection?.revision, installation: enabled?.key,
+          count: enabled?.items.length, planning: enabled?.planning, sync: enabled?.sync, combined: hasCombinedInstall(connection), pending: enabled?.pending?.length, syncError: enabled?.error };
+        const trackerResponse = (status = 200, message = "", retryAfter) => {
+          if (request.headers.get("accept") === "application/json") {
+            return Response.json({ html: renderTracker(`/${id}/configure`, view), message,
+              sync: !!view.sync, installation: view.installation ?? "", planning: !!view.planning, revision: view.revision },
+            { status, headers: { ...PRIVATE_HEADERS, ...(retryAfter ? { "Retry-After": String(retryAfter) } : {}) } });
+          }
+          const options = { tracker: view, status, message, retryAfter };
+          return setupPending ? page("edit", { settings, step: PROFILE_ANILIST_STEP,
+            integration: integrationView(profile, connection), ...options }) : dashboardPage(options);
+        };
+        if (active && enabled?.sync && url.searchParams.get("tracker") === "pending") {
+          view.reviewPending = true; view.pendingVersion = enabled.version;
+          const wait = await store.attempt("tracker-pending-review:" + id, 30);
+          if (wait) { view.reviewError = "Too many reviews. Try again later."; return trackerResponse(429, view.reviewError, wait); }
+          try {
+            view.rows = await withCatalogDeadline(async () => describeTrackerActivity(await previewTracker({ ...enabled, items: enabled.pending ?? [] },
+              trackingMappings, ids => aniList.trackingMedia(id, connection, ids)),
+            ids => aniList.trackingMedia(id, connection, ids), { loadMappings: trackingMappings }), 8000);
+          } catch { view.reviewError = "Could not load the pending preview. Refresh it before confirming."; }
+          return trackerResponse(view.reviewError ? 503 : 200, view.reviewError ?? "");
+        }
+        if (active && enabled) {
+          if (!enabled.sync && !view.combined) view.manifest = trackerInstallUrl(origin, id, connection);
+          if (enabled.sync || view.combined) {
+            view.rows = [...enabled.items].reverse();
+          } else if (url.searchParams.get("tracker") === "preview") {
+            const wait = await store.attempt("tracker-preview:" + id, 30);
+            if (wait) return trackerResponse(429, "Too many previews. Try again later.", wait);
+            try {
+              view.rows = await previewTracker(enabled, trackingMappings, ids => aniList.trackingMedia(id, connection, ids));
+            } catch {
+              return trackerResponse(503, "Episode mappings or AniList progress are unavailable. Your received events are saved. Try previewing again.");
+            }
+          }
+        }
+        if (view.rows?.length) view.rows = await withCatalogDeadline(() => describeTrackerActivity(view.rows,
+          ids => aniList.trackingMedia(id, connection, ids), { loadMappings: trackingMappings }), 8000).catch(() => view.rows);
+        return trackerResponse();
+      }
       const aniListAction = url.searchParams.get("anilist");
       const aniListError = (status, message) => page("edit", { settings, status, message, step: PROFILE_ANILIST_STEP,
         integration: integrationView(profile, connection), savedReview: savedReviewFor(profile, connection) });
@@ -895,17 +1049,13 @@ export function createAddonProfileHandler({
       }
       const saved = url.searchParams.get("saved") === "1";
       if (saved || url.searchParams.get("install") === "1") {
-        return page("install", { settings, catalogCount: profileManifest(profile, connection).catalogs.length, message: saved ? "Profile saved." : "",
-          aniListCatalogCount: selectedAniList(profile, connection).length });
+        return page("install", { settings, integration: integrationView(profile, connection), catalogCount: profileManifest(profile, connection).catalogs.length, message: saved ? "Profile saved." : "",
+          aniListCatalogCount: selectedAniList(profile, connection).length,
+          tracker: isActiveAniList(connection) && hasCombinedInstall(connection) ? { manifest: trackerInstallUrl(origin, id, connection) } : undefined });
       }
-      if (!setupPending && url.searchParams.get("dashboard") === "1") {
-        return page("dashboard", { settings, dashboard: {
-          catalogs: profileManifest(profile, connection).catalogs,
-          hideCompleted: aniListAvailable && isActiveAniList(connection) && profile.completedFilterRevision === connection.revision,
-        },
-          integration: integrationView(profile, connection) });
-      }
-      const nextStep = Object.hasOwn(ANILIST_NOTICES, aniListAction) ? PROFILE_ANILIST_STEP : requestedStep ?? 2;
+      if (!setupPending && url.searchParams.get("dashboard") === "1") return dashboardPage();
+      const allowedStep = requestedStep === PROFILE_REVIEW_STEP + 1 && !(aniListAvailable && isActiveAniList(connection)) ? null : requestedStep;
+      const nextStep = Object.hasOwn(ANILIST_NOTICES, aniListAction) ? PROFILE_ANILIST_STEP : allowedStep ?? 2;
       const step = nextStep >= PROFILE_REVIEW_STEP && !settings.catalogIds.length && !settings.smartCatalogs?.length
         ? PROFILE_SMART_STEP : nextStep;
       let lists;
