@@ -1504,13 +1504,13 @@ test("Nuvio IMDb library additions create Planning once and library removal pres
 test("tracker activity shows an escaped anime title, episode and readable watch action", () => {
   const html = renderTracker("/profile/configure", { active: true, sync: true, combined: true, installation: "fixture",
     revision: "fixture", count: 1, rows: [{
-      title: "Fairy Tail <script>", media: "tt1409055:6:26", type: "series", action: "unwatched", at: Date.now(),
+      title: "Fairy Tail <script> <ScRiPt>", media: "tt1409055:6:26", type: "series", action: "unwatched", at: Date.now(),
       result: "Synced Watching · episode 25.",
     }] });
-  assert.match(html, /Fairy Tail &lt;script&gt;/);
+  assert.match(html, /Fairy Tail &lt;script&gt; &lt;ScRiPt&gt;/);
   assert.match(html, /<table class="tracker-events" role="table">/);
   assert.match(html, /<th scope="col" role="columnheader">AniList result<\/th>/);
   assert.match(html, /Season 6 · Episode 26/);
   assert.match(html, /<div>Marked unwatched<\/div>/);
-  assert.doesNotMatch(html, /tt1409055|<script>/);
+  assert.doesNotMatch(html, /tt1409055|<script\b/i);
 });
