@@ -48,6 +48,7 @@ test("preview server does not expose files outside the assets directory", async 
 test("Codex annotation styles work by default only on the configured loopback origin", async (t) => {
   const hashes = [
     "sha256-62lPaUtpvg47KrxPOXYc0Ki8fkE6PNsbY5I9DpyEwZ4=",
+    "sha256-ZzewhgBFITQeUHvM5w6+OEK1cxiNvPd1ERZK8Kga1C8=",
     "sha256-6ddE/BE/E7OfXOyznfBSKxo7Dfm3OMuxy0O5a2y6TqI=",
     "sha256-OUoShR0c3lqWNHEaHdorwfYnp/0EJHI/7QhTEUtan9w=",
   ];

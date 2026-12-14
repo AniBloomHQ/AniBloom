@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createAddonProfileHandler } from "../api/addon-profile.js";
+import { renderTracker } from "../lib/addon-profile-page.js";
 import renderHome from "../api/home-selector.js";
+import { syncTracker, trackerInstallUrl } from "../lib/nuvio-tracker.js";
 import { createAniListClient } from "../lib/anilist-profile.js";
 import { createCatalogPreviewHandler } from "../api/catalog-preview.js";
 import { getSeasonInfo } from "../lib/catalog-config.js";
@@ -79,11 +81,13 @@ test("protecting a profile creates a usable login before choosing catalogs", asy
   const editor = await (await handler(request(destination, { cookie }))).text();
   assert.match(editor, /data-start-step="2" data-setup-pending/);
   assert.ok(editor.includes(id));
-  assert.doesNotMatch(editor, /name="password"/);
+  assert.match(editor, /id="save-confirmation"/);
   const save = { action: "save", ...initial };
   assert.equal((await handler(request(path, { form: save }))).status, 401);
   assert.equal((await handler(request(path, { form: save, cookie, from: "https://example.invalid" }))).status, 403);
-  const saved = await handler(request(path, { form: save, cookie }));
+  assert.equal((await handler(request(path, { form: save, cookie }))).status, 401);
+  assert.equal((await store.get(id)).setupPending, true);
+  const saved = await handler(request(path, { form: { ...save, password }, cookie }));
   assert.equal(saved.headers.get("location"), path + "?saved=1");
   assert.equal((await store.get(id)).setupPending, undefined);
   const install = await (await handler(request(path + "?saved=1", { cookie }))).text();
@@ -338,7 +342,7 @@ test("saved profiles support the TV phone workflow, then Android Configure and r
   const installPage = await handler(request(configurePath + "?saved=1", { cookie }));
   const installHtml = await installPage.text();
   assert.match(installHtml, /aria-current="step"><span class="profile-step-control"><span[^>]*>7<\/span><span>Install Addon/);
-  assert.match(installHtml, /aria-label="Profile navigation"[\s\S]*>Home<\/a>[\s\S]*>Configure<\/a>[\s\S]*>Profile<\/a>[\s\S]*value="logout"/);
+  assert.match(installHtml, /aria-label="Profile navigation"[\s\S]*>Home<\/a>[\s\S]*>Profile<\/a>[\s\S]*value="logout"/);
   for (const step of [1, 2, 3, 4, 5, 6]) {
     const stepPath = configurePath + "?step=" + step;
     assert.ok(installHtml.includes(`href="${stepPath}"`));
@@ -667,7 +671,7 @@ test("AniList connects the signed-in owner's account and publishes only selected
       anilistCatalog: "anilist_status_current" } }));
   assert.equal(failedSave.status, 401);
   const failedSaveHtml = await failedSave.text();
-  assert.match(failedSaveHtml, /data-start-step="6"/);
+  assert.match(failedSaveHtml, /data-start-step="7"/);
   assert.match(failedSaveHtml, /name="anilistCatalog" value="anilist_status_current" checked/);
   const forged = await handler(request(configurePath, { cookie,
     form: { action: "save", ...initial, password, anilistRevision: connection.revision,
@@ -1054,7 +1058,7 @@ test("legacy Romaji profiles use English and invalid wizard submissions return t
   assert.match(editorHtml, /class="profile-lineup" data-profile-lineup/);
   assert.doesNotMatch(editorHtml, /<dialog [^>]*id="profile-lineup"/);
   assert.doesNotMatch(editorHtml, /Install saved profile/);
-  assert.match(editorHtml, /aria-label="Profile navigation"[\s\S]*aria-current="page">Configure<\/a>[\s\S]*value="logout" type="submit">Sign out/);
+  assert.match(editorHtml, /aria-label="Profile navigation"[\s\S]*>Profile<\/a>[\s\S]*value="logout" type="submit">Sign out/);
   assert.equal((await store.get(id)).titleStyle, "romaji");
 
   for (const [fields, step] of [
@@ -1076,6 +1080,8 @@ test("profile Vercel rewrites send sign-in, UUID and catalog routes to the profi
   const config = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
   const routes = config.rewrites.filter(route => route.destination.startsWith("/api/addon-profile"));
   assert.deepEqual(routes.map(route => route.destination), [
+    "/api/addon-profile?mode=addon&addonPath=:addonPath*",
+    "/api/addon-profile?mode=tracker&trackerPath=:trackerPath*",
     "/api/addon-profile?mode=setup",
     "/api/addon-profile?mode=login",
     "/api/addon-profile?mode=anilist-callback",
@@ -1116,4 +1122,395 @@ test("profile schedule defaults to broadcast and can be edited on the installed 
   assert.equal((await update("dub")).status, 400);
   assert.equal((await update("broadcast")).status, 303);
   assert.equal(await mode(route("upcoming_3_days")), "broadcast");
+});
+
+test("private tracker receives Nuvio callbacks, previews progress and revokes its separate install", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "anibloom-tracker-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = createLocalProfileStore(directory);
+  const lookups = [];
+  const aniList = createAniListClient({ origin, clientId: "test", clientSecret: "fixture", encryptionKey: "91".repeat(32),
+    fetchImpl: async (url, options) => {
+      const body = JSON.parse(options.body);
+      if (url.endsWith("/oauth/token")) return Response.json({ access_token: "fixture", expires_in: 3600 });
+      assert.equal(options.headers.Authorization, "Bearer fixture");
+      if (body.query.includes("AniBloomViewer")) return Response.json({ data: { Viewer: { id: 1, name: "Tester" } } });
+      assert.match(body.query, /^query AniBloomTrackingPreview/);
+      lookups.push(body.variables.ids);
+      return Response.json({ data: { Page: { media: [{ id: 90, format: "TV", title: { userPreferred: "Test season" }, episodes: 12,
+        status: "FINISHED", mediaListEntry: { userId: 1, status: "CURRENT", progress: 3 } }] } } });
+    } });
+  const handler = createAddonProfileHandler({ store, origin, aniList, trackingMappings: () => ({
+    "imdb_show:tt98:s2": { "anilist:90": { "1-12": "1-12" } },
+  }) });
+  const { id, configurePath, manifestPath, cookie } = await createProfile(handler);
+  await store.updateAniList(id, null, { ...await aniList.connect(id, "example"), revision: "first" });
+  const form = { action: "tracker-enable", revision: "first", planning: "on" };
+  assert.equal((await handler(request(configurePath, { form }))).status, 401);
+  assert.equal((await handler(request(configurePath, { form, cookie, from: "https://other.example" }))).status, 403);
+  assert.equal((await handler(request(configurePath, { form, cookie }))).status, 303);
+  const pagePath = configurePath + "?tracker=1";
+  const page = await (await handler(request(pagePath, { cookie }))).text();
+  const install = new URL(/id="preview-manifest" type="url" readonly value="([^"]+)"/.exec(page)[1]);
+  const base = install.pathname.slice(0, -"/manifest.json".length);
+  assert.doesNotMatch(await (await handler(request(pagePath))).text(), /private tracker manifest URL/i);
+  const publicManifest = await (await handler(request(manifestPath))).json();
+  assert.deepEqual(publicManifest.resources.map(r => r.name), ["catalog"]);
+  assert.ok(!JSON.stringify(publicManifest).includes(base));
+  assert.deepEqual((await (await handler(request(install.pathname))).json()).resources.map(r => r.name), ["player", "library"]);
+  const event = "/player/series/tt98%3A2%3A4/action=stop&currentTime=95&duration=100.json";
+  const manual = "/library/series/tt98/action=watched&videoId=tt98%3A2%3A4%2Ctt98%3A2%3A5.json";
+  const wrong = base.slice(0, -43) + "a".repeat(43);
+  assert.equal((await handler(request(wrong + event))).status, 404);
+  assert.equal((await handler(request(base + event, { method: "OPTIONS" }))).status, 204);
+  assert.equal((await handler(request(base + event.replace("=95", "=oops")))).status, 400);
+  assert.equal((await handler(request(base + event))).status, 200);
+  const internal = "/api/addon-profile?" + new URLSearchParams({ mode: "tracker", trackerPath: (base + manual).slice("/tracker/".length) });
+  const replies = await Promise.all([handler(request(internal)), handler(request(base + event))]);
+  assert.ok(replies.every(reply => reply.status === 200));
+  assert.equal(lookups.length, 0);
+  const preview = await (await handler(request(configurePath + "?tracker=preview", { cookie }))).text();
+  assert.deepEqual(lookups, [[90]]);
+  assert.equal(preview.match(/3 → 4\/12/g)?.length, 1);
+  assert.match(preview, /4 → 5\/12/);
+  const conn = await store.getAniList(id);
+  assert.equal(conn.tracker.items.length, 4);
+  assert.equal((await handler(request(configurePath, { cookie, form: {
+    action: "tracker-disable", revision: "first", installation: conn.tracker.key,
+  } }))).status, 303);
+  assert.equal((await handler(request(install.pathname))).status, 404);
+  assert.equal((await handler(request(base + event))).status, 404);
+  assert.equal((await store.getAniList(id)).tracker, undefined);
+  await handler(request(configurePath, { form, cookie }));
+  assert.equal((await handler(request(base + event))).status, 404);
+  const newPage = await (await handler(request(pagePath, { cookie }))).text();
+  const newInstall = new URL(/id="preview-manifest" type="url" readonly value="([^"]+)"/.exec(newPage)[1]);
+  await handler(request(configurePath, { form: { action: "anilist-disconnect" }, cookie }));
+  assert.equal((await handler(request(newInstall.pathname))).status, 404);
+});
+
+test("Nuvio callbacks automatically save confirmed progress and planning through the connected AniList account", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "anibloom-tracker-write-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = createLocalProfileStore(directory);
+  const entries = new Map([[90, { id: 700, userId: 1, status: "CURRENT", progress: 3 }]]);
+  const writes = [];
+  let nextWriteFailure;
+  let beforeRead;
+  const aniList = createAniListClient({ origin, clientId: "test", clientSecret: "fixture", encryptionKey: "91".repeat(32),
+    fetchImpl: async (url, options) => {
+      const body = JSON.parse(options.body);
+      if (url.endsWith("/oauth/token")) return Response.json({ access_token: "fixture", expires_in: 3600 });
+      assert.equal(options.headers.Authorization, "Bearer fixture");
+      if (body.query.includes("AniBloomViewer")) return Response.json({ data: { Viewer: { id: 1, name: "Tester" } } });
+      if (body.query.startsWith("query AniBloomTrackingPreview")) {
+        await beforeRead?.();
+        return Response.json({ data: { Page: { media: body.variables.ids.map(id => ({
+          id, format: "TV", episodes: 6, status: "FINISHED", mediaListEntry: entries.get(id) ?? null,
+        })) } } });
+      }
+      assert.match(body.query, /^mutation .*SaveMediaListEntry/s);
+      if (nextWriteFailure) {
+        const response = nextWriteFailure;
+        nextWriteFailure = null;
+        return response;
+      }
+      const { id, mediaId, status, progress } = body.variables;
+      assert.equal(id, entries.get(mediaId)?.id);
+      writes.push(body.variables);
+      const entry = { id: id ?? 701, userId: 1, mediaId, status, progress: progress ?? 0 };
+      entries.set(mediaId, entry);
+      return Response.json({ data: { SaveMediaListEntry: entry } });
+    } });
+  const handler = createAddonProfileHandler({ store, origin, aniList, deferTracking: task => task,
+    serveCatalog: async request => Response.json({ search: new URL(request.url).searchParams.get("search") }),
+    trackingMappings: async () => ({ "tmdb_show:123:s2": { "anilist:90": { "1-6": "1-6" } } }) });
+  const { id, configurePath, cookie } = await createProfile(handler);
+  await store.updateAniList(id, null, { ...await aniList.connect(id, "example"), revision: "test" });
+  const form = { action: "tracker-sync", returnTo: "anilist", revision: "test", planning: "on" };
+  assert.equal((await handler(request(configurePath, { form }))).status, 401);
+  assert.equal((await handler(request(configurePath, { form, cookie, from: "https://other.example" }))).status, 403);
+  // An installed preview URL was previously authorized only for reads.
+  await handler(request(configurePath, { cookie, form: { action: "tracker-enable", revision: "test" } }));
+  const trackerPath = configurePath + "?tracker=1";
+  const previewPage = await (await handler(request(trackerPath, { cookie }))).text();
+  const previewBase = new URL(/id="preview-manifest" type="url" readonly value="([^"]+)"/.exec(previewPage)[1]).pathname.replace("/manifest.json", "");
+  const stop = (episode, time) => '/player/series/tmdb%3A123%3A2%3A' + episode + '/action=stop&currentTime=' + time + '&duration=100.json';
+  await handler(request(previewBase + stop(4, 95)));
+  form.installation = (await store.getAniList(id)).tracker.key;
+  const stepFive = await (await handler(request(configurePath + "?step=5", { cookie }))).text();
+  assert.match(stepFive, /name="automaticTracking" form="step-tracking"/);
+  assert.doesNotMatch(stepFive, /Manage tracking|id="tracking-dialog"/);
+  const enabled = await handler(request(configurePath, { form, cookie }));
+  assert.equal(enabled.status, 303);
+  assert.equal(enabled.headers.get("location"), configurePath + "?step=5");
+  const installPage = await (await handler(request(configurePath + "?install=1", { cookie }))).text();
+  const base = new URL(/id="profile-link" type="url" readonly value="([^"]+)"/.exec(installPage)[1]).pathname.replace("/manifest.json", "");
+  const getDialog = request(trackerPath, { cookie });
+  getDialog.headers.set("accept", "application/json");
+  const view = await (await handler(getDialog)).json();
+  assert.equal(view.sync, true);
+  assert.match(view.html, /Refresh activity/);
+  assert.ok(!view.html.includes(base));
+  const bookmark = await (await handler(request(trackerPath, { cookie }))).text();
+  assert.match(bookmark, /<h1>Your AniBloom profile<\/h1>/);
+  assert.match(bookmark, /data-initial-tab="profile-tracker-tab"/);
+  assert.doesNotMatch(bookmark, /id="tracking-dialog"/);
+  const review = await (await handler(request(configurePath + "?step=6", { cookie }))).text();
+  assert.match(review, /Changes from your saved profile[\s\S]*?data-profile-save[\s\S]*?data-confirm-save[\s\S]*?data-profile-review /);
+  const manifest = await (await handler(request(base + "/manifest.json"))).json();
+  const catalogOnly = await (await handler(request("/" + id + "/manifest.json"))).json();
+  assert.equal(manifest.id, catalogOnly.id);
+  assert.deepEqual(manifest.resources.map(resource => resource.name), ["catalog", "player", "library"]);
+  assert.deepEqual(catalogOnly.resources.map(resource => resource.name), ["catalog"]);
+  assert.deepEqual(manifest.catalogs, catalogOnly.catalogs);
+  const catalog = "/catalog/series/current_season/search=Space%20Show.json";
+  assert.deepEqual(await (await handler(request(base + catalog))).json(), { search: "Space Show" });
+  const rewrite = "/api/addon-profile?" + new URLSearchParams({ mode: "addon", addonPath: (base + catalog).slice("/addon/".length) });
+  assert.deepEqual(await (await handler(request(rewrite))).json(), { search: "Space Show" });
+  assert.equal((await handler(request(base + "/configure"))).headers.get("location"), configurePath);
+  assert.equal((await handler(request(base.replace("/addon/", "/tracker/") + "/manifest.json"))).status, 404);
+  assert.equal((await handler(request(previewBase + stop(4, 95)))).status, 404);
+  const send = async path => assert.equal((await handler(request(base + path))).status, 200);
+  await send(stop(4, 50));
+  await send(stop(5, 95)); // Held while 4 is missing.
+  assert.deepEqual(writes, []);
+  await Promise.all([send(stop(4, 90)), send(stop(4, 95))]);
+  assert.deepEqual(writes, [{ id: 700, mediaId: 90, status: "CURRENT", progress: 5 }]);
+  nextWriteFailure = new Response(null, { status: 503 });
+  await send('/library/series/tmdb%3A123/action=watched&videoId=tmdb%3A123%3A2%3A6.json');
+  assert.deepEqual(writes[1], { id: 700, mediaId: 90, status: "COMPLETED", progress: 6 });
+  await send('/library/series/anilist%3A91/action=libraryAdd.json');
+  assert.deepEqual(writes[2], { mediaId: 91, status: "PLANNING" });
+  await send('/library/series/anilist%3A91/action=libraryRemove.json');
+  await send(stop(6, 99));
+  assert.equal(writes.length, 3);
+  const latest = await store.getAniList(id);
+  assert.equal(latest.tracker.pending.length, 0);
+  assert.ok(latest.listCacheRevision);
+  assert.match(await (await handler(request(configurePath + "?tracker=1", { cookie }))).text(), /Synced Completed · episode 6/);
+
+  beforeRead = async () => {
+    const response = await handler(request(configurePath, { form: { action: "anilist-disconnect" }, cookie }));
+    assert.equal(response.status, 303);
+  };
+  await send('/library/series/anilist%3A92/action=libraryAdd.json');
+  assert.equal(writes.length, 3);
+  assert.equal((await handler(request(base + "/manifest.json"))).status, 404);
+  assert.equal((await handler(request(base + catalog))).status, 404);
+});
+
+test("inline tracking preserves the combined installation and catalogs while updates are off", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "anibloom-inline-tracking-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = createLocalProfileStore(directory);
+  const writes = [];
+  let reads = 0;
+  let beforeRead;
+  const aniList = {
+    readSetup: () => null, loadLists: async () => [], clearFlowCookie: () => "",
+    trackingMedia: async (_id, _conn, ids) => {
+      reads++;
+      await beforeRead?.();
+      return ids.map(id => ({ id, format: "TV", status: "RELEASING", episodes: 12, mediaListEntry: null }));
+    },
+    saveTrackingEntry: async (_id, _conn, change) => { writes.push(change); },
+  };
+  const handler = createAddonProfileHandler({ store, origin, aniList, deferTracking: task => task,
+    serveCatalog: async () => Response.json({ metas: [{ id: "anilist:90", name: "Fixture title" }] }) });
+  const { id, configurePath, cookie } = await createProfile(handler);
+  await store.updateAniList(id, null, { revision: "inline", name: "Fixture", encryptedToken: "fixture", expiresAt: Date.now() + 60000 });
+  const settings = { action: "tracker-settings", returnTo: "anilist", revision: "inline", automaticTracking: "on", installation: "" };
+  async function submit(form, withCookie = cookie) {
+    const req = request(configurePath, { form, cookie: withCookie });
+    req.headers.set("accept", "application/json");
+    return handler(req);
+  }
+  assert.equal((await submit(settings, "")).status, 401);
+  const enabled = await (await submit(settings)).json();
+  assert.equal(enabled.enabled, true);
+  assert.equal(enabled.planning, false);
+  assert.ok(enabled.installation);
+  const manifest = trackerInstallUrl(origin, id, await store.getAniList(id));
+  const signedOut = await (await handler(request(configurePath))).text();
+  assert.match(signedOut, /Catalog-only install/);
+  assert.match(signedOut, /This public URL serves catalogs only/);
+  assert.match(signedOut, /Sign in to get your private catalog and tracking URL/);
+  assert.ok(!signedOut.includes(manifest));
+  const withPlanning = { ...settings, installation: enabled.installation, planning: "on" };
+  assert.equal((await (await submit(withPlanning)).json()).planning, true);
+  assert.equal(trackerInstallUrl(origin, id, await store.getAniList(id)), manifest);
+  assert.equal((await (await submit({ ...settings, installation: enabled.installation })).json()).planning, false);
+  assert.deepEqual((await store.get(id)).catalogIds, initial.catalog);
+  // Records created before the stable-install flag retain their existing URL too.
+  const legacy = await store.getAniList(id);
+  delete legacy.tracker.combined;
+  assert.equal(await store.updateAniList(id, legacy.revision, legacy, legacy.tracker.version), true);
+  const { automaticTracking, ...disable } = withPlanning;
+  const base = new URL(manifest).pathname.replace("/manifest.json", "");
+  const beforeManifest = await (await handler(request(base + "/manifest.json"))).json();
+  const catalogPath = base + "/catalog/series/current_season.json";
+  const beforeCatalog = await (await handler(request(catalogPath))).json();
+  const stopped = "/player/series/anilist%3A90%3A1%3A2/action=stop&currentTime=95&duration=100.json";
+  const added = "/library/series/anilist%3A91/action=libraryAdd.json";
+  assert.equal((await (await submit(disable)).json()).enabled, false);
+  assert.equal((await (await submit(disable)).json()).enabled, false);
+  const paused = await store.getAniList(id);
+  assert.equal(paused.tracker.sync, false);
+  assert.equal(trackerInstallUrl(origin, id, paused), manifest);
+  assert.deepEqual(await (await handler(request(base + "/manifest.json"))).json(), beforeManifest);
+  assert.deepEqual(await (await handler(request(catalogPath))).json(), beforeCatalog);
+  const installPage = await (await handler(request(configurePath + "?install=1", { cookie }))).text();
+  assert.ok(installPage.includes(manifest));
+  assert.match(await (await handler(request(configurePath + "?tracker=1", { cookie }))).text(), /Your addon URL and catalogs keep working/);
+  for (const path of [stopped, added]) assert.equal((await handler(request(base + path))).status, 200);
+  assert.deepEqual((await store.getAniList(id)).tracker, paused.tracker);
+  assert.equal(reads, 0);
+  assert.deepEqual(writes, []);
+
+  const resumed = await (await submit(withPlanning)).json();
+  assert.equal(resumed.enabled, true);
+  assert.equal(resumed.installation, enabled.installation);
+  assert.equal(trackerInstallUrl(origin, id, await store.getAniList(id)), manifest);
+  assert.equal((await handler(request(base + stopped.replace("%3A2/", "%3A1/")))).status, 200);
+  assert.deepEqual(writes, [{ mediaId: 90, status: "CURRENT", progress: 1 }]);
+  assert.equal((await handler(request(base + added))).status, 200);
+  assert.deepEqual(writes[1], { mediaId: 91, status: "PLANNING" });
+
+  // Disabling during an upstream read prevents the pending write and a later replay.
+  beforeRead = async () => {
+    beforeRead = undefined;
+    assert.equal((await (await submit(disable)).json()).enabled, false);
+  };
+  assert.equal((await handler(request(base + "/library/series/anilist%3A92/action=libraryAdd.json"))).status, 200);
+  assert.equal(writes.length, 2);
+  assert.equal((await (await submit(withPlanning)).json()).enabled, true);
+  assert.deepEqual((await store.getAniList(id)).tracker.pending, []);
+  await handler(request(configurePath, { form: { action: "anilist-disconnect" }, cookie }));
+  assert.equal((await handler(request(base + "/manifest.json"))).status, 404);
+});
+
+test("a whole-series Nuvio callback completes grouped installments and retries partial failures", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "anibloom-whole-series-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = createLocalProfileStore(directory);
+  const entries = new Map();
+  const writes = [];
+  let failSecond = true;
+  const aniList = {
+    readSetup: () => null, loadLists: async () => [],
+    trackingMedia: async (_id, _conn, ids) => ids.map(id => ({ id, format: "TV", status: "FINISHED", episodes: 3,
+      title: { userPreferred: "Installment " + id }, mediaListEntry: entries.get(id) ?? null })),
+    saveTrackingEntry: async (_id, _conn, change) => {
+      if (change.mediaId === 91 && failSecond) {
+        failSecond = false;
+        throw Object.assign(new Error("Temporary failure"), { status: 503 });
+      }
+      writes.push(change);
+      entries.set(change.mediaId, { status: change.status, progress: change.progress });
+    },
+  };
+  const mappings = { "tmdb_show:123:s1": { "anilist:90": { "1-3": "1-3" }, "anilist:91": { "4-6": "1-3" } } };
+  const handler = createAddonProfileHandler({ store, origin, aniList, deferTracking: task => task, trackingMappings: () => mappings });
+  const { id, configurePath, cookie } = await createProfile(handler);
+  await store.updateAniList(id, null, { revision: "series", encryptedToken: "fixture", expiresAt: Date.now() + 60000 });
+  await handler(request(configurePath, { cookie, form: { action: "tracker-sync", revision: "series" } }));
+  const connection = await store.getAniList(id);
+  const base = new URL(trackerInstallUrl(origin, id, connection)).pathname.replace("/manifest.json", "");
+  const callback = base + "/library/series/tmdb%3A123/action=watched.json";
+  assert.equal((await handler(request(callback))).status, 200);
+  assert.deepEqual(writes, [
+    { mediaId: 90, status: "COMPLETED", progress: 3 }, { mediaId: 91, status: "COMPLETED", progress: 3 },
+  ]);
+  assert.equal((await store.getAniList(id)).tracker.pending.length, 0);
+  assert.match((await store.getAniList(id)).tracker.items[0].result, /Synced Completed/);
+  await handler(request(callback));
+  assert.equal(writes.length, 2);
+  await handler(request(base + "/library/series/tmdb%3A123/action=unwatched.json"));
+  assert.deepEqual(writes.slice(2), [
+    { mediaId: 90, status: "PLANNING", progress: 0 }, { mediaId: 91, status: "PLANNING", progress: 0 },
+  ]);
+  await handler(request(base + "/library/series/tmdb%3A123/action=unwatched.json"));
+  assert.equal(writes.length, 4);
+  for (const actions of [["watched", "unwatched"], ["unwatched", "watched"]]) {
+    let live = await store.getAniList(id);
+    live.tracker.lease = { owner: "test-queue", until: Date.now() + 60000 };
+    await store.updateAniList(id, live.revision, live, live.tracker.version);
+    for (const action of actions) await handler(request(base + "/library/series/tmdb%3A123/action=" + action + ".json"));
+    live = await store.getAniList(id);
+    assert.equal(live.tracker.pending.length, 1);
+    assert.equal(live.tracker.pending[0].action, actions[1]);
+    assert.match(live.tracker.items.at(-2).result, /Superseded/);
+    delete live.tracker.lease;
+    await store.updateAniList(id, live.revision, live, live.tracker.version);
+    await syncTracker(id, live.tracker.key, store, aniList, () => mappings);
+    assert.equal((await store.getAniList(id)).tracker.pending.length, 0);
+  }
+  assert.equal(writes.length, 6);
+  await handler(request(configurePath, { cookie, form: {
+    action: "tracker-disable", revision: "series", installation: connection.tracker.key,
+  } }));
+  assert.equal((await handler(request(callback))).status, 200);
+  assert.equal(writes.length, 6);
+});
+
+test("Nuvio IMDb library additions create Planning once and library removal preserves watched progress", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "anibloom-library-flow-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = createLocalProfileStore(directory);
+  const writes = [];
+  let entry = null;
+  t.mock.method(globalThis, "fetch", async url => {
+    assert.equal(String(url), "https://v3-cinemeta.strem.io/meta/series/tt998877.json");
+    return Response.json({ meta: { id: "tt998877", imdb_id: "tt998877", type: "series", moviedb_id: 123,
+      videos: [{ id: "tt998877:1:1", season: 1, episode: 1 }] } });
+  });
+  const aniList = {
+    readSetup: () => null,
+    trackingMedia: async () => [{ id: 90, format: "TV", episodes: 12, status: "FINISHED", mediaListEntry: entry }],
+    saveTrackingEntry: async (_id, _conn, change) => {
+      writes.push(change);
+      entry = { id: 99, status: change.status, progress: change.progress ?? 0 };
+    },
+  };
+  const handler = createAddonProfileHandler({ store, origin, aniList, deferTracking: task => task,
+    trackingMappings: () => ({ "tmdb_show:123:s1": { "anilist:90": { "1-12": "1-12" } } }) });
+  const { id, configurePath, cookie } = await createProfile(handler);
+  await store.updateAniList(id, null, { revision: "library", encryptedToken: "fixture", expiresAt: Date.now() + 60000 });
+  const form = { action: "tracker-sync", revision: "library", planning: "on" };
+  assert.equal((await handler(request(configurePath, { cookie, form }))).status, 303);
+  const connection = await store.getAniList(id);
+  const base = new URL(trackerInstallUrl(origin, id, connection)).pathname.replace("/manifest.json", "");
+  const callback = action => handler(request(base + "/library/series/tt998877/action=" + action + ".json"));
+  assert.equal((await callback("libraryAdd")).status, 200);
+  assert.deepEqual(writes, [{ mediaId: 90, status: "PLANNING" }]);
+  await callback("libraryAdd");
+  assert.equal(writes.length, 1);
+  assert.equal((await handler(request(base + "/library/series/tt998877/action=watched&videoId=tt998877%3A1%3A1.json"))).status, 200);
+  assert.equal(entry.progress, 1);
+  assert.equal(entry.status, "CURRENT");
+  await callback("libraryRemove");
+  await callback("libraryAdd");
+  assert.equal(writes.length, 2);
+  assert.deepEqual(entry, { id: 99, status: "CURRENT", progress: 1 });
+  assert.match((await store.getAniList(id)).tracker.items.at(-2).result, /Keep the AniList entry and progress/);
+  const off = { action: "tracker-sync", revision: "library", installation: connection.tracker.key };
+  await handler(request(configurePath, { cookie, form: off }));
+  await callback("libraryAdd");
+  assert.equal(writes.length, 2);
+  assert.match((await store.getAniList(id)).tracker.items.at(-1).result, /Saved-title tracking is off/);
+});
+
+test("tracker activity shows an escaped anime title, episode and readable watch action", () => {
+  const html = renderTracker("/profile/configure", { active: true, sync: true, combined: true, installation: "fixture",
+    revision: "fixture", count: 1, rows: [{
+      title: "Fairy Tail <script> <ScRiPt>", media: "tt1409055:6:26", type: "series", action: "unwatched", at: Date.now(),
+      result: "Synced Watching · episode 25.",
+    }] });
+  assert.match(html, /Fairy Tail &lt;script&gt; &lt;ScRiPt&gt;/);
+  assert.match(html, /<table class="tracker-events" role="table">/);
+  assert.match(html, /<th scope="col" role="columnheader">AniList result<\/th>/);
+  assert.match(html, /Season 6 · Episode 26/);
+  assert.match(html, /<div>Marked unwatched<\/div>/);
+  assert.doesNotMatch(html, /tt1409055|<script\b/i);
 });
